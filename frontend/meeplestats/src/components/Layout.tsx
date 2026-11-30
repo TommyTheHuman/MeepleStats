@@ -1,20 +1,39 @@
 import { AppShell, Group, Burger, Text, Avatar, Container, NavLink, Button, Divider, Stack, ActionIcon } from "@mantine/core";
 import { useDisclosure } from "@mantine/hooks";
 import { IconSun, IconMoonStars } from "@tabler/icons-react";
-import { useContext } from "react";
-import { Link, Outlet } from "react-router";
+import { useContext, useState } from "react";
+import { Link, Outlet, useNavigate } from "react-router";
+import { notifications } from "@mantine/notifications";
 import { AuthContext } from "./AuthContext";
-import { API_URL, Constants, JWT_STORAGE, ENABLE_RAG } from "../model/Constants";
+import { Constants, ENABLE_RAG } from "../model/Constants";
 import { ThemeContext } from "../ThemeContext";
 import { useTranslation } from "react-i18next";
+import { apiFetch, apiJson, clearStoredSession, errorMessage } from "../api/client";
+
+interface ImportGamesResponse {
+  message: string;
+  games_added?: number;
+  expansions_added?: number;
+  skipped?: number;
+}
+
+interface SetupAchievementsResponse {
+  message: string;
+  created?: number;
+  skipped?: number;
+}
 
 export default function Layout() {
   const [mobileOpened, { toggle: toggleMobile, close: closeMobile }] = useDisclosure();
   const [desktopOpened, { toggle: toggleDesktop }] = useDisclosure(true);
-  const { authStatus, setAuthStatus } = useContext(AuthContext);
+  const { authStatus, setAuthStatus, username, config } = useContext(AuthContext);
   const { colorScheme, toggleColorScheme } = useContext(ThemeContext);
   const isDarkMode = colorScheme === "dark";
   const isLoggedIn = authStatus === "LoggedIn";
+  const ragEnabled = config.ragEnabled || ENABLE_RAG;
+  const navigate = useNavigate();
+  const [importingGames, setImportingGames] = useState(false);
+  const [settingUpAchievements, setSettingUpAchievements] = useState(false);
 
   const { t, i18n } = useTranslation();
 
@@ -25,73 +44,70 @@ export default function Layout() {
     { value: "fr", label: "Français" }
   ]
 
-  const savedUsername = localStorage.getItem(Constants.username);
+  const savedUsername = username;
 
-  const handleLogout = () => {
+  const handleLanguageChange = (language: string) => {
+    i18n.changeLanguage(language);
+    localStorage.setItem(Constants.language, language);
+  };
+
+  const handleLogout = async () => {
     try {
-      fetch(`${API_URL}/logout`, {
-        method: "GET",
-        credentials: "include",
-      });
+      await apiFetch("/logout", { method: "POST" }, { skipUnauthorizedHandler: true });
     } catch (error) {
-      console.error(error);
-      return;
+      console.error("Logout request failed", error);
     }
-    localStorage.setItem("loggedIn", "false");
-    localStorage.setItem("username", "");
-    localStorage.setItem("jwt_token", "");
+    clearStoredSession();
     setAuthStatus("Anonymous");
+    navigate("/login", { replace: true });
   }
 
   const handleImportGames = async () => {
+    setImportingGames(true);
     try {
-      const requestOptions: RequestInit = {
-        method: "GET",
-      };
-      // Check the JWT_STORAGE value and set credentials or headers accordingly
-      if (JWT_STORAGE === "cookie") {
-        requestOptions.credentials = "include";
-      } else if (JWT_STORAGE === "localstorage") {
-        requestOptions.headers = {
-          Authorization: `Bearer ${localStorage.getItem("jwt_token")}`,
-        };
-      }
-
-      const respose = await fetch(`${API_URL}/importGames`, requestOptions);
-
-      if (respose.ok) {
-        console.log("Games imported");
-      } else {
-        console.error("Error importing games");
-      }
+      const data = await apiJson<ImportGamesResponse>("/importGames", { method: "POST" });
+      notifications.show({
+        color: "green",
+        title: t("ImportGamesDoneTitle", { defaultValue: "Import completed" }),
+        message: t("ImportGamesDoneMessage", {
+          defaultValue: "{{games}} games and {{expansions}} expansions added, {{skipped}} already present",
+          games: data.games_added ?? 0,
+          expansions: data.expansions_added ?? 0,
+          skipped: data.skipped ?? 0,
+        }),
+      });
     } catch (error) {
-      console.error(error);
+      notifications.show({
+        color: "red",
+        title: t("Error", { defaultValue: "Error" }),
+        message: errorMessage(error, t("ImportGamesFailed", { defaultValue: "Error importing games" })),
+      });
+    } finally {
+      setImportingGames(false);
     }
   }
 
   const handleAchievementsSetup = async () => {
+    setSettingUpAchievements(true);
     try {
-      const requestOptions: RequestInit = {
-        method: "GET",
-      };
-      // Check the JWT_STORAGE value and set credentials or headers accordingly
-      if (JWT_STORAGE === "cookie") {
-        requestOptions.credentials = "include";
-      } else if (JWT_STORAGE === "localstorage") {
-        requestOptions.headers = {
-          Authorization: `Bearer ${localStorage.getItem("jwt_token")}`,
-        };
-      }
-
-      const respose = await fetch(`${API_URL}/setupAchievements`, requestOptions);
-
-      if (respose.ok) {
-        console.log("Achievements setup");
-      } else {
-        console.error("Error setting up achievements");
-      }
+      const data = await apiJson<SetupAchievementsResponse>("/setupAchievements", { method: "POST" });
+      notifications.show({
+        color: "green",
+        title: t("SetupAchievementsDoneTitle", { defaultValue: "Achievements ready" }),
+        message: t("SetupAchievementsDoneMessage", {
+          defaultValue: "{{created}} achievements created, {{skipped}} already present",
+          created: data.created ?? 0,
+          skipped: data.skipped ?? 0,
+        }),
+      });
     } catch (error) {
-      console.error(error);
+      notifications.show({
+        color: "red",
+        title: t("Error", { defaultValue: "Error" }),
+        message: errorMessage(error, t("SetupAchievementsFailed", { defaultValue: "Error setting up achievements" })),
+      });
+    } finally {
+      setSettingUpAchievements(false);
     }
   }
 
@@ -121,7 +137,7 @@ export default function Layout() {
             { /** Language Selector */}
             <select
               value={i18n.language}
-              onChange={e => i18n.changeLanguage(e.target.value)}
+              onChange={e => handleLanguageChange(e.target.value)}
               style={{
                 borderRadius: 6,
                 padding: "2px 8px",
@@ -148,7 +164,7 @@ export default function Layout() {
               {isDarkMode ? <IconSun size={18} /> : <IconMoonStars size={18} />}
             </ActionIcon>
             <Text size="sm" className={isDarkMode ? "!text-gray-300" : "!text-gray-600"}>
-              {savedUsername || "Guest"}
+              {isLoggedIn && savedUsername ? savedUsername : t("GuestUser", { defaultValue: "Guest" })}
             </Text>
           </Group>
         </Group>
@@ -165,11 +181,11 @@ export default function Layout() {
             radius="xl"
             className={isDarkMode ? "!bg-yellow-500" : "!bg-blue-500"}
           >
-            {savedUsername?.charAt(0).toUpperCase() || "G"}
+            {isLoggedIn && savedUsername ? savedUsername.charAt(0).toUpperCase() : "G"}
           </Avatar>
           <div>
             <Text fw={600} className={isDarkMode ? "!text-gray-100" : "!text-gray-800"}>
-              {authStatus === "LoggedIn" ? savedUsername : "Anonymous User"}
+              {isLoggedIn ? savedUsername : t("AnonymousUser", { defaultValue: "Anonymous User" })}
             </Text>
           </div>
         </div>
@@ -197,14 +213,16 @@ export default function Layout() {
                 className={`!transition-colors !rounded-md !mb-1 ${isDarkMode ? "hover:!bg-gray-800" : "hover:!bg-gray-100"
                   }`}
               />
-              <NavLink
-                component={Link}
-                to="/register"
-                label={t('Register', { defaultValue: 'Register' })}
-                onClick={closeMobile}
-                className={`!transition-colors !rounded-md !mb-1 ${isDarkMode ? "hover:!bg-gray-800" : "hover:!bg-gray-100"
-                  }`}
-              />
+              {config.registrationEnabled && (
+                <NavLink
+                  component={Link}
+                  to="/register"
+                  label={t('Register', { defaultValue: 'Register' })}
+                  onClick={closeMobile}
+                  className={`!transition-colors !rounded-md !mb-1 ${isDarkMode ? "hover:!bg-gray-800" : "hover:!bg-gray-100"
+                    }`}
+                />
+              )}
             </>
           )}
 
@@ -250,7 +268,7 @@ export default function Layout() {
                 className={`!transition-colors !rounded-md !mb-1 ${isDarkMode ? "hover:!bg-gray-800" : "hover:!bg-gray-100"
                   }`}
               />
-              {ENABLE_RAG && (
+              {ragEnabled && (
                 <>
                   <NavLink
                     component={Link}
@@ -296,6 +314,8 @@ export default function Layout() {
               <Stack gap="sm" className="!px-2 !mb-4">
                 <Button
                   onClick={handleImportGames}
+                  loading={importingGames}
+                  disabled={settingUpAchievements}
                   variant="light"
                   color="blue"
                   size="sm"
@@ -311,6 +331,8 @@ export default function Layout() {
 
                 <Button
                   onClick={handleAchievementsSetup}
+                  loading={settingUpAchievements}
+                  disabled={importingGames}
                   variant="light"
                   color="blue"
                   size="sm"

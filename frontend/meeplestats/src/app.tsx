@@ -7,13 +7,24 @@ import { router } from "./router";
 import { theme } from "./theme";
 import { RouterProvider } from "react-router";
 import { ThemeContext } from "./ThemeContext";
+import { Constants } from "./model/Constants";
 import './i18n';
 
-const App = () => {
-  const [colorScheme, setColorScheme] = useState<"light" | "dark">("dark");
+type ColorScheme = "light" | "dark";
 
-  const toggleColorScheme = (value?: "light" | "dark") =>
-    setColorScheme(value || (colorScheme === "dark" ? "light" : "dark"));
+const readStoredColorScheme = (): ColorScheme => {
+  const stored = localStorage.getItem(Constants.colorScheme);
+  return stored === "light" || stored === "dark" ? stored : "dark";
+};
+
+const App = () => {
+  const [colorScheme, setColorScheme] = useState<ColorScheme>(readStoredColorScheme);
+
+  const toggleColorScheme = (value?: ColorScheme) => {
+    const next = value || (colorScheme === "dark" ? "light" : "dark");
+    localStorage.setItem(Constants.colorScheme, next);
+    setColorScheme(next);
+  };
 
   return (
     <ThemeContext.Provider value={{ colorScheme, toggleColorScheme }}>

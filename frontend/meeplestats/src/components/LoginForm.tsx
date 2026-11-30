@@ -2,18 +2,24 @@ import { Box, Button, Group, LoadingOverlay, TextInput, useMantineColorScheme } 
 import { useForm } from "@mantine/form";
 import { useContext, useRef, useState } from "react";
 import { notifications } from "@mantine/notifications";
-import { useNavigate } from "react-router";
-import { API_URL, Constants, JWT_STORAGE } from "../model/Constants";
+import { useLocation, useNavigate } from "react-router";
+import { Constants } from "../model/Constants";
 import { AuthContext } from "./AuthContext";
 import { useTranslation } from "react-i18next";
+import { apiJson, errorMessage, jsonBody, storeSession } from "../api/client";
 
+interface LoginResponse {
+  message: string;
+  jwt_token?: string;
+}
 
 const LoginForm = () => {
   const navigate = useNavigate();
+  const location = useLocation();
   const { colorScheme } = useMantineColorScheme();
   const isDarkMode = colorScheme === "dark";
   const [loading, setLoading] = useState(false);
-  const { setAuthStatus } = useContext(AuthContext);
+  const { setAuthStatus, setUsername } = useContext(AuthContext);
 
   const { t } = useTranslation();
 
@@ -28,10 +34,10 @@ const LoginForm = () => {
 
     validate: {
       username: (value) => {
-        return value.length > 0 ? null : "Username is not valid";
+        return value.trim().length > 0 ? null : t("LoginUsernameRequired", { defaultValue: "Username is required" });
       },
       password: (value) => {
-        return value.length > 0 ? null : "Password is not valid";
+        return value.length > 0 ? null : t("LoginPasswordRequired", { defaultValue: "Password is required" });
       },
     },
   });
@@ -47,45 +53,28 @@ const LoginForm = () => {
 
   const handleSubmit = async (values: typeof form.values) => {
     setLoading(true);
-
-    let response = null as Response | null;
+    const username = values.username.trim();
 
     try {
-      response = await fetch(`${API_URL}/login`, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify(values),
-        credentials: "include",
-      });
+      const data = await apiJson<LoginResponse>(
+        "/login",
+        { method: "POST", ...jsonBody({ username, password: values.password }) },
+        { skipUnauthorizedHandler: true }
+      );
+
+      storeSession(username, data.jwt_token);
+      setUsername(username);
+      setAuthStatus("LoggedIn");
+      const from = (location.state as { from?: string } | null)?.from;
+      navigate(from && from !== "/login" ? from : "/", { replace: true });
     } catch (error) {
       notifications.show({
         color: "red",
-        title: "Error",
-        message: "Network error: " + error,
+        title: t("Error", { defaultValue: "Error" }),
+        message: errorMessage(error, t("LoginFailed", { defaultValue: "Invalid username or password" })),
       });
     } finally {
       setLoading(false);
-    }
-
-    if (response != null && response.ok) {
-      const data = await response.json();
-
-      if (JWT_STORAGE === 'localstorage') {
-        localStorage.setItem('jwt_token', data.jwt_token);
-      }
-
-      localStorage.setItem(Constants.username, values.username);
-      localStorage.setItem(Constants.loggedIn, "true");
-      setAuthStatus("LoggedIn");
-      navigate("/");
-    } else {
-      notifications.show({
-        color: "red",
-        title: "Error",
-        message: "Invalid credentials",
-      });
     }
   };
 

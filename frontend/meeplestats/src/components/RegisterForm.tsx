@@ -1,11 +1,19 @@
 import { useNavigate } from "react-router";
 import { useForm } from "@mantine/form";
 import { useContext, useState } from "react";
-import { Box, Button, Group, LoadingOverlay, TextInput, useMantineColorScheme } from "@mantine/core";
+import { Box, Button, Group, LoadingOverlay, Text, TextInput, useMantineColorScheme } from "@mantine/core";
 import { notifications } from "@mantine/notifications";
-import { API_URL, Constants, JWT_STORAGE } from "../model/Constants";
 import { AuthContext } from "./AuthContext";
 import { useTranslation } from "react-i18next";
+import { apiJson, errorMessage, jsonBody, storeSession } from "../api/client";
+
+const MIN_PASSWORD_LENGTH = 6;
+const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+interface RegisterResponse {
+  message: string;
+  jwt_token?: string;
+}
 
 const RegisterForm = () => {
   const navigate = useNavigate();
@@ -13,7 +21,7 @@ const RegisterForm = () => {
   const isDarkMode = colorScheme === "dark";
 
   const [loading, setLoading] = useState(false);
-  const { setAuthStatus } = useContext(AuthContext);
+  const { setAuthStatus, setUsername, config } = useContext(AuthContext);
   const { t } = useTranslation();
 
   const form = useForm({
@@ -27,63 +35,58 @@ const RegisterForm = () => {
 
     validate: {
       username: (value) => {
-        return value.length > 0 ? null : "Invalid username";
+        return value.trim().length > 0 ? null : t("RegisterUsernameRequired", { defaultValue: "Username is required" });
       },
       mail: (value) => {
-        return value.length > 0 ? null : "Invalid mail";
+        return EMAIL_REGEX.test(value.trim()) ? null : t("RegisterMailInvalid", { defaultValue: "Enter a valid email address" });
       },
       password: (value) => {
-        return value.length > 0 ? null : "Invalid password";
+        return value.length >= MIN_PASSWORD_LENGTH
+          ? null
+          : t("RegisterPasswordTooShort", { defaultValue: "Password must be at least {{count}} characters", count: MIN_PASSWORD_LENGTH });
       },
       confirmPassword: (value, values): string | null => {
         // Check if the password is the same as the confirmPassword
-        return value === values.password ? null : "Passwords do not match";
+        return value === values.password ? null : t("RegisterPasswordsMismatch", { defaultValue: "Passwords do not match" });
       }
     },
   });
 
   const handleSubmit = async (values: typeof form.values) => {
     setLoading(true);
-
-    let response = null as Response | null;
+    const username = values.username.trim();
 
     try {
-      response = await fetch(`${API_URL}/register`, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify(values),
-        credentials: "include",
-      });
+      const data = await apiJson<RegisterResponse>(
+        "/register",
+        { method: "POST", ...jsonBody({ username, mail: values.mail.trim(), password: values.password }) },
+        { skipUnauthorizedHandler: true }
+      );
+
+      storeSession(username, data.jwt_token);
+      setUsername(username);
+      setAuthStatus("LoggedIn");
+      navigate("/", { replace: true });
     } catch (error) {
       notifications.show({
         color: "red",
-        title: "Errore",
-        message: "Errore di rete: " + error,
+        title: t("Error", { defaultValue: "Error" }),
+        message: errorMessage(error, t("RegisterFailed", { defaultValue: "Registration failed" })),
       });
     } finally {
       setLoading(false);
     }
-
-    if (response != null && response.ok) {
-      const data = await response.json();
-
-      if (JWT_STORAGE === 'localstorage') {
-        localStorage.setItem('jwt_token', data.jwt_token);
-      }
-      localStorage.setItem(Constants.username, values.username);
-      localStorage.setItem(Constants.loggedIn, "true");
-      setAuthStatus("LoggedIn");
-      navigate("/");
-    } else {
-      notifications.show({
-        color: "red",
-        title: "Error",
-        message: "Invalid credentials",
-      });
-    }
   };
+
+  if (!config.registrationEnabled) {
+    return (
+      <Box>
+        <Text className={isDarkMode ? "!text-gray-300" : "!text-gray-600"}>
+          {t("RegistrationDisabled", { defaultValue: "Registration is disabled on this server. Ask the administrator for an account." })}
+        </Text>
+      </Box>
+    );
+  }
 
   return (
     <Box>

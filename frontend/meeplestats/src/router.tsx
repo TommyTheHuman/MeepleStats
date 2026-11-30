@@ -1,4 +1,5 @@
 import { createBrowserRouter } from "react-router";
+import { ReactNode } from "react";
 import Layout from "./components/Layout";
 import IndexPage from "./pages/IndexPage";
 import LoginPage from "./pages/LoginPage";
@@ -14,7 +15,9 @@ import NotFoundPage from "./pages/NotFoundPage";
 import ScoreSheetCreator from "./pages/ScoreSheetCreator";
 import ScoreSheet from "./pages/ScoreSheet";
 import ProtectedRoute from "./components/ProtectedRoute";
-import { LoginPageLoader } from "./pages/LoginPageLoader";
+import PublicOnlyRoute from "./components/PublicOnlyRoute";
+
+const protect = (element: ReactNode) => <ProtectedRoute>{element}</ProtectedRoute>;
 
 export const router = createBrowserRouter([
   {
@@ -24,76 +27,71 @@ export const router = createBrowserRouter([
     children: [
       {
         path: "/",
-        element: (
-          <ProtectedRoute>
-            <IndexPage />
-          </ProtectedRoute>
-        ),
+        element: protect(<IndexPage />),
         id: "home",
       },
       {
         path: "/login",
-        element: <LoginPage />,
-        loader: LoginPageLoader,
+        element: (
+          <PublicOnlyRoute>
+            <LoginPage />
+          </PublicOnlyRoute>
+        ),
         id: "login",
       },
       {
         path: "/register",
-        element: <RegisterPage />,
+        element: (
+          <PublicOnlyRoute>
+            <RegisterPage />
+          </PublicOnlyRoute>
+        ),
         id: "register",
       },
       {
         path: "/logmatch",
-        element: <LogMatchPage />,
+        element: protect(<LogMatchPage />),
         id: "logmatch",
       },
       {
         path: "/wishlist",
-        element: <Wishlist />,
+        element: protect(<Wishlist />),
         id: "wishlist",
       },
       {
         path: "/matchHistory",
-        element: <MatchHistoryPage />,
+        element: protect(<MatchHistoryPage />),
         id: "matchHistory",
       },
       {
         path: "/gameCollection",
-        element: <GamesPage />,
+        element: protect(<GamesPage />),
         id: "gameCollection",
       },
       {
         path: "/matchUtility",
-        element: <MatchUtilityPage />,
+        element: protect(<MatchUtilityPage />),
         id: "matchUtility",
       },
       {
         path: "/rulebooks",
-        element: <RulebooksPage />,
+        element: protect(<RulebooksPage />),
       },
       {
         path: "/rulebook-chat",
-        element: (
-          <ProtectedRoute>
-            <RulebookChatPage />
-          </ProtectedRoute>
-        ),
+        element: protect(<RulebookChatPage />),
       },
       {
         path: "/rulebook-chat/:rulebook_id",
-        element: (
-          <ProtectedRoute>
-            <RulebookChatPage />
-          </ProtectedRoute>
-        ),
+        element: protect(<RulebookChatPage />),
       },
       {
         path: "/create-scoresheet",
-        element: <ScoreSheetCreator />,
+        element: protect(<ScoreSheetCreator />),
       },
       {
         path: "/scoreSheet",
-        element: <ScoreSheet />,
+        element: protect(<ScoreSheet />),
       },
       {
         path: "*",
