@@ -20,6 +20,7 @@
 - [🛠️ Usage](#️-usage)
 - [📚 Rulebook Chat (RAG System)](#-rulebook-chat-rag-system)
 - [🧮 Score Sheet System](#-score-sheet-system)
+- [👥 Players and Guests](#-players-and-guests)
 - [🔗 API Endpoints](#-api-endpoints)
 - [🌍 Environment Variables](#-environment-variables)
 - [🤝 Contributing](#-contributing)
@@ -173,16 +174,32 @@ The Rulebook Chat feature lets you upload board game rulebooks as PDFs and then 
 ## 🧮 Score Sheet System
 The Score Sheet Creator helps you track complex game scoring without pen and paper. Create custom score sheets for games by defining scoring categories with different types (numbers or text) and rules. During gameplay, anyone can access the Score Sheet page, select a game, add players, and track scores in real-time. The system automatically calculates totals and displays scoring rules when needed. This feature is perfect for games with multiple scoring categories, helping you focus on the fun rather than the math.
 
+> **Note:** the total is currently always the plain **sum** of the entered values. The `weight` of each field and the `calculation.formula` stored in the JSON are kept for future use but are not applied yet.
+
 If you want to contribute, you can submit with a PR new configs to create a score sheets database.
+
+---
+
+## 👥 Players and Guests
+
+Every registered user is also a player. If you play with friends who don't have (or don't want) an account, you can add them as **guest players** directly from the *Log Match* page: type a name that does not match any existing player and pick *Add guest «name»*. Guests show up in statistics like anyone else and, if one day they register with the same username, their match history is automatically linked to the new account.
+
+Set `DISABLE_REGISTRATION=True` on the backend once all your friends have an account: the `/register` endpoint will answer `403` and the *Register* page will be hidden in the frontend.
 
 ---
 
 ## 🔗 API Endpoints
 
 ### Authentication
-- `POST /register` - Register a new user
+- `GET /config` - Public server configuration (`registration_enabled`, `rag_enabled`, `jwt_storage`)
+- `POST /register` - Register a new user (returns `403` when `DISABLE_REGISTRATION=True`)
 - `POST /login` - Login a user
+- `POST /logout` - Logout (clears the JWT cookie when cookies are used)
 - `GET /check-auth` - Check user authentication status
+
+### Players
+- `GET /players` - Retrieve all players (users and guests)
+- `POST /players` - Create a guest player (`{"username": "..."}`)
 
 ### Game Management
 - `GET /games` - Retrieve all games
@@ -200,7 +217,7 @@ If you want to contribute, you can submit with a PR new configs to create a scor
 - `GET /playerWins` - Get total wins for a player
 - `GET /playerWinRate` - Get win rate for a player
 - `GET /playerLongWinstreak` - Get longest win streak for a player
-- `GET /playerHighestWinRate` - Get player with the highest win rate
+- `GET /playerHighestWinRate` - Get player with the highest win rate (`month` is 1-12)
 - `GET /playerGameWins` - Get game with most and least wins for a player
 - `GET /gameCoopWinRate` - Get win rate for cooperative games
 - `GET /gameNumMatch` - Get number of matches for a game
@@ -210,7 +227,9 @@ If you want to contribute, you can submit with a PR new configs to create a scor
 - `GET /gameAvgScore` - Get average score for a game
 
 ### Utilities
-- `GET /importGames` - Import games from BoardGameGeek (BGG) API
+- `POST /importGames` - Import games from BoardGameGeek (BGG) API (returns the number of imported/skipped games)
+- `POST /setupAchievements` - Create the achievements catalog
+- `GET /bgg/search?query=...` / `GET /bgg/thing?id=...` - Proxy to the BGG XML API (used by the frontend search)
 
 ---
 
@@ -222,13 +241,14 @@ Create a `.env` file in the root directory of the project `/meeplestats` and def
 ```ini
 BGG_USERNAME=your_boardgamegeek_username
 BGG_API_KEY=your_boardgamegeek_API_KEY
-JWT_SECRET_KEY=your_secret_key
-JWT_ACCESS_TOKEN_EXPIRES=your_expiration_time
-JWT_TOKEN_LOCATION=your_token_location
+JWT_SECRET_KEY=your_secret_key          # required, the backend refuses to start without it
+JWT_ACCESS_TOKEN_EXPIRES=28             # access token lifetime in DAYS
+JWT_TOKEN_LOCATION=your_token_location  # 'headers' or 'cookies' (defaults from JWT_STORAGE)
 JWT_COOKIE_SECURE=True/False
 JWT_ACCESS_COOKIE_NAME=your_cookie_name
 JWT_COOKIE_CSRF_PROTECT=True/False
 JWT_STORAGE='localstorage' or 'cookie'
+DISABLE_REGISTRATION=True/False         # hide/deny new sign-ups (default False)
 UPLOAD_FOLDER=your_upload_folder_path
 CORS_ORIGIN=allowed_origins
 MONGO_URI=your_mongo_connection_uri
@@ -253,11 +273,13 @@ ENABLE_RAG=True/False
 Create a `.env` file in the `/frontend/meeplestats` directory of the project and define the following:
 
 ```ini
-VITE_API_URL=your_backend_url
-VITE_JWT_STORAGE='localstorage' or 'cookie'
+VITE_API_URL=your_backend_url            # e.g. http://127.0.0.1:5000 (no trailing slash needed)
+VITE_JWT_STORAGE='localstorage' or 'cookie'   # must match the backend JWT_STORAGE
 VITE_ENABLE_RAG=True/False 
 VITE_ALLOWED_HOSTS=allowed_hosts_coma_separated
 ```
+
+> `VITE_*` variables are baked into the frontend bundle at **build time**: when using the pre-built Docker images, the frontend must be rebuilt (or built locally) to change them.
 
 ---
 
@@ -274,7 +296,9 @@ Want to improve MeepleStats? Contributions are welcome! Feel free to open an iss
 - [x] Show images for open matches
 - [x] Implement team-based game tracking
 - [x] Add achievements system
-- [ ] Introduce multilingual support
+- [x] Introduce multilingual support
+- [x] Guest players and optional registration lock
+- [ ] Edit / delete logged matches
 - [ ] Create user profile page
 - [x] Develop a game collection page
 - [x] Add support to upload images on Google Drive
