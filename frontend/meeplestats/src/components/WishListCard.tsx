@@ -1,47 +1,34 @@
 import { Card, Text, Image, Title, Badge, Group, ActionIcon, Tooltip, useMantineColorScheme } from "@mantine/core";
 import { WishListCardInterface } from "../model/Interfaces";
-//import { useState } from "react";
-import { API_URL, JWT_STORAGE } from "../model/Constants";
+import { useState } from "react";
+import { notifications } from "@mantine/notifications";
 import { IconX } from "@tabler/icons-react";
 import { useTranslation } from "react-i18next";
+import { apiJson, errorMessage, jsonBody } from "../api/client";
 
 
 const WishListCard = ({ name, thumbnail, minPlayers, maxPlayers, notes, playingTime, username, gameId, onDelete }: WishListCardInterface) => {
   const { colorScheme } = useMantineColorScheme();
   const isDarkMode = colorScheme === "dark";
+  const [deleting, setDeleting] = useState(false);
 
   const { t } = useTranslation();
 
   const handleDelete = async () => {
-    //setLoading(true);
-    const requestOptions: RequestInit = {
-      method: "DELETE",
-    };
-
-    // Check the JWT_STORAGE value and set credentials or headers accordingly
-    if (JWT_STORAGE === "cookie") {
-      requestOptions.credentials = "include";
-      requestOptions.headers = {
-        "Content-Type": "application/json",
-      };
-    } else if (JWT_STORAGE === "localstorage") {
-      requestOptions.headers = {
-        Authorization: `Bearer ${localStorage.getItem("jwt_token")}`,
-        "Content-Type": "application/json"
-      };
+    if (deleting) return;
+    setDeleting(true);
+    try {
+      await apiJson("/removewishlist", { method: "DELETE", ...jsonBody({ game_id: gameId }) });
+      onDelete?.();
+    } catch (error) {
+      notifications.show({
+        color: "red",
+        title: t("Error", { defaultValue: "Error" }),
+        message: errorMessage(error, t("WishListCardRemoveError", { defaultValue: "Unable to remove the game from the wishlist" })),
+      });
+    } finally {
+      setDeleting(false);
     }
-
-    requestOptions.body = JSON.stringify({
-      game_id: gameId
-    });
-
-    const response = await fetch(`${API_URL}/removewishlist`, requestOptions);
-    if (response.ok) {
-      if (onDelete) {
-        onDelete();
-      }
-    }
-    //setLoading(false);
   }
 
   return (
@@ -65,6 +52,7 @@ const WishListCard = ({ name, thumbnail, minPlayers, maxPlayers, notes, playingT
               color="red"
               variant="subtle"
               onClick={handleDelete}
+              loading={deleting}
               className="!absolute !top-2 !right-2 !z-10 !shadow-sm !transition-colors"
               style={{
                 backgroundColor: isDarkMode ? "rgba(31, 41, 55, 0.8)" : "rgba(255, 255, 255, 0.8)",

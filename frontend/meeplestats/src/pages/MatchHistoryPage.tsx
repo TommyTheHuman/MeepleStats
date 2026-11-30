@@ -2,10 +2,10 @@ import { Container, Text } from '@mantine/core';
 import { useEffect, useState } from 'react';
 import { MatchCardInterface } from '../model/Interfaces';
 import MatchCard from '../components/MatchCards';
-import { API_URL, JWT_STORAGE } from '../model/Constants';
 import { MasonryInfiniteGrid } from "@egjs/react-infinitegrid";
 import { useViewportSize } from '@mantine/hooks';
 import { useTranslation } from 'react-i18next';
+import { apiJson, errorMessage } from '../api/client';
 
 const MatchHistoryPage = () => {
 
@@ -26,39 +26,26 @@ const MatchHistoryPage = () => {
   };
 
   useEffect(() => {
+    let cancelled = false;
     const loadMatchHistory = async () => {
       setLoading(true);
       try {
-
-        const requestOptions: RequestInit = {
-          method: "GET",
-        };
-
-        // Check the JWT_STORAGE value and set credentials or headers accordingly
-        if (JWT_STORAGE === "cookie") {
-          requestOptions.credentials = "include";
-        } else if (JWT_STORAGE === "localstorage") {
-          requestOptions.headers = {
-            Authorization: `Bearer ${localStorage.getItem("jwt_token")}`,
-          };
-        }
-
-        const response = await fetch(`${API_URL}/matchHistory`, requestOptions);
-        const data: MatchCardInterface[] = await response.json();
-        setMatches(data);
+        const data = await apiJson<MatchCardInterface[]>("/matchHistory", { method: "GET" });
+        if (cancelled) return;
+        setMatches(Array.isArray(data) ? data : []);
         setError(null);
       } catch (error) {
-        if (error instanceof Error) {
-          setError(error.message);
-        } else {
-          setError(String(error));
-        }
+        if (cancelled) return;
+        setError(errorMessage(error, t("MatchHistoryLoadError", { defaultValue: "Unable to load the match history" })));
       } finally {
-        setLoading(false);
-      };
+        if (!cancelled) setLoading(false);
+      }
     }
     loadMatchHistory();
-  }, []);
+    return () => {
+      cancelled = true;
+    };
+  }, [t]);
 
   return (
     <Container size="xl" px="xs">
@@ -67,6 +54,8 @@ const MatchHistoryPage = () => {
         <Text>{t("MatchHistoryLoadingMessage", { defaultValue: "Loading..." })}</Text>
       ) : error ? (
         <Text c="red">{error}</Text>
+      ) : matches.length === 0 ? (
+        <Text c="dimmed">{t("MatchHistoryEmpty", { defaultValue: "No matches logged yet" })}</Text>
       ) : (
 
         <MasonryInfiniteGrid
@@ -74,10 +63,9 @@ const MatchHistoryPage = () => {
           column={getColumnCount()}
           align="center"
           itemGroup={false}
-        //style={{ width: "100%" }}
         >
           {matches.map((match, index) => (
-            <div key={index} className='!p-2'>
+            <div key={match._id ?? index} className='!p-2'>
               <MatchCard
                 game_name={match.game_name}
                 date={match.date}

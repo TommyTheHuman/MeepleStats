@@ -1,11 +1,11 @@
 import { useEffect, useState } from "react";
 import { Game } from "../model/Interfaces";
-import { API_URL, JWT_STORAGE } from "../model/Constants";
 import { ActionIcon, Box, Button, Container, Divider, Grid, Group, LoadingOverlay, Paper, ScrollArea, Select, Stack, TextInput, Title, useMantineColorScheme } from "@mantine/core";
 import { IconPlus, IconTrash, IconDownload } from "@tabler/icons-react";
 import { showNotification } from "@mantine/notifications";
 import { useMediaQuery } from "@mantine/hooks";
 import { useTranslation } from "react-i18next";
+import { apiJson, errorMessage, jsonBody } from "../api/client";
 
 const ScoreSheetCreator = () => {
   const { colorScheme } = useMantineColorScheme();
@@ -27,42 +27,39 @@ const ScoreSheetCreator = () => {
   const handleGameSelect = (gameName: string) => {
     const selectedGame = games.find((game) => game.name === gameName);
     if (selectedGame) {
-      setGeneralInfo({
+      setGeneralInfo((previous) => ({
+        ...previous,
         game_id: selectedGame.bgg_id,
         game_name: selectedGame.name,
-        game_description: ""
-      });
+      }));
     }
   }
 
   // Fetch games for the dropdown menu
   useEffect(() => {
-    const fetchGames = async () => {
-      try {
-        const requestOptions: RequestInit = {
-          method: "GET",
-        };
-
-        if (JWT_STORAGE === "cookie") {
-          requestOptions.credentials = "include";
-        } else if (JWT_STORAGE === "localstorage") {
-          requestOptions.headers = {
-            Authorization: `Bearer ${localStorage.getItem("jwt_token")}`,
-          };
+    let cancelled = false;
+    setLoading(true);
+    apiJson<Game[]>("/games", { method: "GET" })
+      .then((data) => {
+        if (!cancelled && Array.isArray(data)) {
+          setGames([...data].sort((a, b) => a.name.localeCompare(b.name)));
         }
-        setLoading(true);
-        const response = await fetch(`${API_URL}/games`, requestOptions);
-        setLoading(false);
-        const data: Game[] = await response.json();
-        const sortedGames = data.sort((a, b) => a.name.localeCompare(b.name));
-        setGames(sortedGames);
-      } catch (err) {
-        console.error("Error fetching games:", err);
-      }
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        showNotification({
+          title: t("Error", { defaultValue: "Error" }),
+          message: errorMessage(err, t("ScoreSheetCreatorGamesLoadError", { defaultValue: "Unable to load your games" })),
+          color: "red",
+        });
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
     };
-
-    fetchGames();
-  }, []);
+  }, [t]);
 
   const addField = () => {
     setFields((prevFields) => [...prevFields, { label: "", type: "number", weight: 1, rule: "" }]);
@@ -73,9 +70,7 @@ const ScoreSheetCreator = () => {
   }
 
   const updateField = (index: number, field: keyof typeof fields[0], value: string | number) => {
-    const updatedFields = [...fields];
-    updatedFields[index] = { ...updatedFields[index], [field]: value };
-    setFields(updatedFields);
+    setFields((prevFields) => prevFields.map((item, i) => (i === index ? { ...item, [field]: value } : item)));
   }
 
   const generateJSON = () => {
@@ -90,7 +85,25 @@ const ScoreSheetCreator = () => {
     }
   }
 
+  const validateSheet = (): string | null => {
+    if (!generalInfo.game_name.trim()) {
+      return t("ScoreSheetCreatorValidationGame", { defaultValue: "Select a game first" });
+    }
+    if (fields.length === 0) {
+      return t("ScoreSheetCreatorValidationFields", { defaultValue: "Add at least one scoring field" });
+    }
+    if (fields.some((field) => !field.label.trim())) {
+      return t("ScoreSheetCreatorValidationLabels", { defaultValue: "Every scoring field needs a label" });
+    }
+    return null;
+  }
+
   const downloadJSON = () => {
+    const validationError = validateSheet();
+    if (validationError) {
+      showNotification({ title: t("Error", { defaultValue: "Error" }), message: validationError, color: "red" });
+      return;
+    }
     const json = generateJSON();
     const blob = new Blob([JSON.stringify(json, null, 2)], { type: "application/json" });
     const url = URL.createObjectURL(blob);
@@ -102,44 +115,26 @@ const ScoreSheetCreator = () => {
   }
 
   const handleUpload = async () => {
+    const validationError = validateSheet();
+    if (validationError) {
+      showNotification({ title: t("Error", { defaultValue: "Error" }), message: validationError, color: "red" });
+      return;
+    }
     setLoading(true);
     try {
-
-      const requestOptions: RequestInit = {
-        method: "POST",
-      };
-
-      if (JWT_STORAGE === "cookie") {
-        requestOptions.credentials = "include";
-        requestOptions.headers = {
-          "Content-Type": "application/json",
-        };
-      } else if (JWT_STORAGE === "localstorage") {
-        requestOptions.headers = {
-          Authorization: `Bearer ${localStorage.getItem("jwt_token")}`,
-          "Content-Type": "application/json",
-        };
-      }
-
-      requestOptions.body = JSON.stringify(generateJSON());
-
-      const response = await fetch(`${API_URL}/upload-scoreSheet`, requestOptions);
-      setLoading(false);
-      if (response.ok) {
-        showNotification({
-          title: "Success",
-          message: "Score sheet uploaded successfully!",
-          color: "green",
-        });
-      } else {
-        showNotification({
-          title: "Error",
-          message: "Failed to upload score sheet.",
-          color: "red",
-        });
-      }
+      await apiJson<{ message: string }>("/upload-scoreSheet", { method: "POST", ...jsonBody(generateJSON()) });
+      showNotification({
+        title: t("Success", { defaultValue: "Success" }),
+        message: t("ScoreSheetCreatorUploaded", { defaultValue: "Score sheet uploaded successfully!" }),
+        color: "green",
+      });
     } catch (err) {
-      console.error("Error uploading score sheet:", err);
+      showNotification({
+        title: t("Error", { defaultValue: "Error" }),
+        message: errorMessage(err, t("ScoreSheetCreatorUploadError", { defaultValue: "Failed to upload score sheet." })),
+        color: "red",
+      });
+    } finally {
       setLoading(false);
     }
   }
@@ -287,7 +282,7 @@ const ScoreSheetCreator = () => {
               {fields.length > 0 && (
                 <Box className="!mb-4">
                   <Divider
-                    label="Scoring Fields"
+                    label={t("ScoreSheetCreatorScoringFields", { defaultValue: "Scoring Fields" })}
                     labelPosition="center"
                     className="!mb-4"
                     style={{
@@ -310,10 +305,10 @@ const ScoreSheetCreator = () => {
                       {/* Use the same Stack layout for both mobile and desktop */}
                       <Stack gap={isMobile ? "xs" : "sm"}>
                         <TextInput
-                          label="Field Label"
+                          label={t("ScoreSheetCreatorFieldLabel", { defaultValue: "Field Label" })}
                           value={field.label}
                           onChange={(e) => updateField(index, "label", e.target.value)}
-                          placeholder="e.g., Victory Points"
+                          placeholder={t("ScoreSheetCreatorFieldLabelPlaceholder", { defaultValue: "e.g., Victory Points" })}
                           styles={{
                             input: {
                               borderRadius: "0.75rem",
@@ -335,7 +330,7 @@ const ScoreSheetCreator = () => {
                         <Grid>
                           <Grid.Col span={isMobile ? 6 : 6}>
                             <Select
-                              label="Type"
+                              label={t("ScoreSheetCreatorFieldType", { defaultValue: "Type" })}
                               value={field.type}
                               onChange={(value) => updateField(index, "type", value || "number")}
                               data={[
@@ -373,7 +368,7 @@ const ScoreSheetCreator = () => {
                           </Grid.Col>
                           <Grid.Col span={isMobile ? 6 : 6}>
                             <TextInput
-                              label="Weight"
+                              label={t("ScoreSheetCreatorFieldWeight", { defaultValue: "Weight" })}
                               type="number"
                               value={field.weight.toString()}
                               onChange={(e) => updateField(index, "weight", parseFloat(e.target.value) || 0)}
@@ -399,10 +394,10 @@ const ScoreSheetCreator = () => {
                         </Grid>
 
                         <TextInput
-                          label="Rule"
+                          label={t("ScoreSheetCreatorFieldRule", { defaultValue: "Rule" })}
                           value={field.rule}
                           onChange={(e) => updateField(index, "rule", e.target.value)}
-                          placeholder="e.g., Highest wins"
+                          placeholder={t("ScoreSheetCreatorFieldRulePlaceholder", { defaultValue: "e.g., Highest wins" })}
                           styles={{
                             input: {
                               borderRadius: "0.75rem",

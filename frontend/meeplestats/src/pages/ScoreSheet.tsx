@@ -1,95 +1,80 @@
-import { useEffect, useState } from "react";
-import { API_URL, JWT_STORAGE } from "../model/Constants";
+import { Fragment, useEffect, useMemo, useState } from "react";
 import { ActionIcon, Box, Button, Group, Paper, Select, Stack, Table, TextInput, Title, Text, useMantineColorScheme } from "@mantine/core";
 import { ScoreSheetDataInterface } from "../model/Interfaces";
 import { IconInfoCircle, IconTrash } from "@tabler/icons-react";
 import { useMediaQuery } from "@mantine/hooks";
 import { useTranslation } from "react-i18next";
+import { apiJson, errorMessage } from "../api/client";
+import { notifications } from "@mantine/notifications";
 
 const ScoreSheet = () => {
   const { colorScheme } = useMantineColorScheme();
   const isDarkMode = colorScheme === "dark";
 
-  const [scoreSheets, setScoreSheets] = useState<[]>([]);
+  const [scoreSheets, setScoreSheets] = useState<string[]>([]);
   const [selectedScoreSheet, setSelectedScoreSheet] = useState<string | null>(null);
   const [scoreSheetData, setScoreSheetData] = useState<ScoreSheetDataInterface>();
   const [columns, setColumns] = useState<string[]>([]);
   const [playerName, setPlayerName] = useState<string>('');
   const [scores, setScores] = useState<{ [key: string]: number[] }>({});
-  const [total, setTotal] = useState<{ [key: string]: number }>({});
   const [expandedRules, setExpandedRules] = useState<number[]>([]);
   const isMobile = useMediaQuery('(max-width: 768px)');
 
   const { t } = useTranslation();
 
   useEffect(() => {
-    const fetchScoreSheets = async () => {
-      try {
-        const requestOptions: RequestInit = {
-          method: "GET",
-        };
-
-        if (JWT_STORAGE === "cookie") {
-          requestOptions.credentials = "include";
-        } else if (JWT_STORAGE === "localstorage") {
-          requestOptions.headers = {
-            Authorization: `Bearer ${localStorage.getItem("jwt_token")}`,
-          };
-        }
-        const response = await fetch(`${API_URL}/scoreSheets`, requestOptions);
-
-        const data: [] = await response.json();
-        setScoreSheets(data);
-      } catch (err) {
-        console.error("Error fetching score sheets:", err);
-      }
+    let cancelled = false;
+    apiJson<string[]>("/scoreSheets", { method: "GET" })
+      .then((data) => {
+        if (!cancelled) setScoreSheets(Array.isArray(data) ? data : []);
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        notifications.show({
+          color: "red",
+          title: t("Error", { defaultValue: "Error" }),
+          message: errorMessage(err, t("ScoreSheetListError", { defaultValue: "Unable to load the score sheets" })),
+        });
+      });
+    return () => {
+      cancelled = true;
     };
-
-    fetchScoreSheets();
-  }, []);
+  }, [t]);
 
   const handleSelectedScoreSheet = (value: string) => {
     setSelectedScoreSheet(value);
   }
 
   useEffect(() => {
-    if (selectedScoreSheet) {
-      const fetchScoreSheetData = async () => {
-        try {
-          const requestOptions: RequestInit = {
-            method: "GET",
-          };
-
-          if (JWT_STORAGE === "cookie") {
-            requestOptions.credentials = "include";
-          } else if (JWT_STORAGE === "localstorage") {
-            requestOptions.headers = {
-              Authorization: `Bearer ${localStorage.getItem("jwt_token")}`,
-            };
-          }
-          const response = await fetch(`${API_URL}/scoreSheet/${selectedScoreSheet}`, requestOptions);
-
-          const data = await response.json();
-          setScoreSheetData(data);
-        } catch (err) {
-          console.error("Error fetching score sheet configuration:", err);
-        }
-      };
-
-      fetchScoreSheetData();
-    }
-  }, [selectedScoreSheet]);
+    if (!selectedScoreSheet) return;
+    let cancelled = false;
+    apiJson<ScoreSheetDataInterface>(`/scoreSheet/${encodeURIComponent(selectedScoreSheet)}`, { method: "GET" })
+      .then((data) => {
+        if (cancelled) return;
+        setScoreSheetData(data);
+        // Fields differ between sheets, so previous scores no longer apply
+        setScores({});
+        setExpandedRules([]);
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        notifications.show({
+          color: "red",
+          title: t("Error", { defaultValue: "Error" }),
+          message: errorMessage(err, t("ScoreSheetLoadError", { defaultValue: "Unable to load the score sheet" })),
+        });
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedScoreSheet, t]);
 
 
   const handleAddPlayer = () => {
-    if (playerName.trim()) {
-      setColumns((prevColumns) => {
-        // Only add if not already in the list
-        if (!prevColumns.includes(playerName.trim())) {
-          return [...prevColumns, playerName.trim()];
-        }
-        return prevColumns;
-      });
+    const trimmed = playerName.trim();
+    if (trimmed) {
+      setColumns((prevColumns) => (prevColumns.includes(trimmed) ? prevColumns : [...prevColumns, trimmed]));
+      setPlayerName('');
     }
   }
 
@@ -103,12 +88,6 @@ const ScoreSheet = () => {
       delete newScores[playerName];
       return newScores;
     });
-
-    setTotal(prevTotal => {
-      const newTotal = { ...prevTotal };
-      delete newTotal[playerName];
-      return newTotal;
-    });
   }
 
   const handleScoreChange = (playerIndex: number, index: number, value: string) => {
@@ -116,26 +95,21 @@ const ScoreSheet = () => {
     const numValue = parseFloat(value) || 0;
 
     setScores(prevScores => {
-      const playerScores = { ...prevScores };
-      if (!playerScores[playerName]) {
-        playerScores[playerName] = Array(scoreSheetData?.fields.length || 0).fill(0);
-      }
-      playerScores[playerName][index] = numValue;
-      return playerScores;
+      const current = prevScores[playerName] ?? Array(scoreSheetData?.fields.length || 0).fill(0);
+      const updated = [...current];
+      updated[index] = numValue;
+      return { ...prevScores, [playerName]: updated };
     });
   }
 
-  const calculateTotal = () => {
+  // Totals are always in sync with the entered scores
+  const total = useMemo(() => {
     const newTotal: { [key: string]: number } = {};
     columns.forEach(playerName => {
-      if (scores[playerName]) {
-        newTotal[playerName] = scores[playerName].reduce((sum, score) => sum + score, 0);
-      } else {
-        newTotal[playerName] = 0;
-      }
+      newTotal[playerName] = (scores[playerName] ?? []).reduce((sum, score) => sum + score, 0);
     });
-    setTotal(newTotal);
-  }
+    return newTotal;
+  }, [columns, scores]);
 
   const toggleRuleExpansion = (fieldIndex: number) => {
     setExpandedRules(prev =>
@@ -154,14 +128,14 @@ const ScoreSheet = () => {
 
         <Group align="flex-end">
           <TextInput
-            label="Player Name"
-            placeholder="Enter player name"
+            label={t("ScoreSheetPlayerNameLabel", { defaultValue: "Player Name" })}
+            placeholder={t("ScoreSheetPlayerNamePlaceholder", { defaultValue: "Enter player name" })}
             value={playerName}
             onChange={(e) => setPlayerName(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === 'Enter') {
+                e.preventDefault();
                 handleAddPlayer();
-                setPlayerName('');
               }
             }} styles={{
               root: { flexGrow: 1 },
@@ -227,8 +201,8 @@ const ScoreSheet = () => {
               </thead>
               <tbody>
                 {scoreSheetData.fields.map((field, index) => (
-                  <>
-                    <tr key={index} className={isDarkMode ? "!bg-gray-800" : "!bg-white"}>
+                  <Fragment key={index}>
+                    <tr className={isDarkMode ? "!bg-gray-800" : "!bg-white"}>
                       <td className={isDarkMode ? "!border-gray-600" : "!border-gray-300"}>
                         <Group gap="xs" wrap="nowrap">
                           <Text c={isDarkMode ? "gray.1" : "gray.9"}>{field.label}</Text>
@@ -287,13 +261,13 @@ const ScoreSheet = () => {
                         </td>
                       </tr>
                     )}
-                  </>
+                  </Fragment>
                 ))}
                 <tr
                   className={`!font-bold ${isDarkMode ? "!bg-gray-600" : "!bg-gray-50"}`}
                 >
                   <td className={`${isDarkMode ? "!border-gray-600 !text-gray-100" : "!border-gray-300 !text-gray-900"}`}>
-                    Total
+                    {t("ScoreSheetTotal", { defaultValue: "Total" })}
                   </td>
                   {columns.map((playerName, playerIndex) => (
                     <td
@@ -306,20 +280,6 @@ const ScoreSheet = () => {
                 </tr>
               </tbody>
             </Table>
-
-            <Group justify="flex-end" mt="lg">
-              <Button
-                onClick={calculateTotal}
-                color="blue"
-                radius="md"
-                className={`!transition-colors !font-medium ${isDarkMode
-                  ? "!bg-gray-700 !text-gray-200 hover:!bg-gray-600"
-                  : "!bg-blue-50 !text-blue-600 hover:!bg-blue-100"
-                  }`}
-              >
-                {t("ScoreSheetCalculateTotalButton", { defaultValue: "Calculate Total" })}
-              </Button>
-            </Group>
           </Box>
         )}
       </Stack>

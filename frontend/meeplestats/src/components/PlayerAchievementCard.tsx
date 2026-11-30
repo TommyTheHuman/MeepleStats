@@ -1,9 +1,10 @@
 import { useEffect, useState } from "react";
-import { JWT_STORAGE, API_URL } from "../model/Constants";
+import { API_URL } from "../model/Constants";
 import { AchievementsResponse } from "../model/Interfaces";
 import { Card, Box, Title, Skeleton, Paper, Badge, Image, Text, useMantineColorScheme } from "@mantine/core";
 import { IconTrophy } from "@tabler/icons-react";
 import { useTranslation } from "react-i18next";
+import { apiJson, errorMessage } from "../api/client";
 
 const PlayerAchievementCard = ({ username }: { username?: string | null }) => {
 
@@ -12,34 +13,33 @@ const PlayerAchievementCard = ({ username }: { username?: string | null }) => {
 
   const [achievements, setAchievements] = useState<AchievementsResponse[]>([]);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
 
   const { t } = useTranslation();
 
   useEffect(() => {
-    const requestOptions: RequestInit = {
-      method: "GET",
-    };
-    // Check the JWT_STORAGE value and set credentials or headers accordingly
-    if (JWT_STORAGE === "cookie") {
-      requestOptions.credentials = "include";
-    } else if (JWT_STORAGE === "localstorage") {
-      requestOptions.headers = {
-        Authorization: `Bearer ${localStorage.getItem("jwt_token")}`,
-      };
-    }
-    const url = username ? `${API_URL}/achievements?username=${username}` : `${API_URL}/achievements`;
+    let cancelled = false;
+    const path = username ? `/achievements?username=${encodeURIComponent(username)}` : "/achievements";
     setLoading(true);
-    fetch(url, requestOptions)
-      .then((response) => response.json())
-      .then((data: AchievementsResponse[]) => {
-        setAchievements(data);
-        setLoading(false);
+    setError(null);
+    apiJson<AchievementsResponse[]>(path, { method: "GET" })
+      .then((data) => {
+        if (cancelled) return;
+        setAchievements(Array.isArray(data) ? data : []);
       })
       .catch((error) => {
+        if (cancelled) return;
         console.error("Error fetching achievements:", error);
-        setLoading(false);
+        setAchievements([]);
+        setError(errorMessage(error, t("AchievementsLoadError", { defaultValue: "Unable to load achievements" })));
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
       });
-  }, [username]);
+    return () => {
+      cancelled = true;
+    };
+  }, [username, t]);
 
 
   // Function to get badge color based on achievement type
@@ -67,6 +67,8 @@ const PlayerAchievementCard = ({ username }: { username?: string | null }) => {
               <Skeleton key={i} height={200} radius="md" />
             ))}
           </Box>
+        ) : error ? (
+          <Text className={`!text-center !p-4 ${isDarkMode ? "!text-red-400" : "!text-red-600"}`}>{error}</Text>
         ) : achievements.length === 0 ? (
           <Text className={`!text-center !p-4 ${isDarkMode ? "!text-gray-400" : "!text-gray-500"}`}>{t("NoAchievementsFound", { defaultValue: "No achievements found" })}</Text>
         ) : (
@@ -80,13 +82,13 @@ const PlayerAchievementCard = ({ username }: { username?: string | null }) => {
               >
                 {/* Achievement Image */}
                 <Box className={`!relative !w-full !aspect-[2/1] !overflow-hidden ${isDarkMode ? "!bg-gray-600" : "!bg-gray-100"}`}>
-                  {achievement.image.filename ? (
+                  {achievement.image?.filename ? (
                     <Image
-                      src={achievement.image.filename?.startsWith('/uploads')
+                      src={achievement.image.filename.startsWith('/uploads')
                         ? `${API_URL}${achievement.image.filename}`
                         : achievement.image.filename
                       }
-                      alt={achievement.description || "Achievement"}
+                      alt={achievement.name || achievement.description || "Achievement"}
                       className="!w-full !h-full !object-cover"
 
                     />
@@ -107,7 +109,7 @@ const PlayerAchievementCard = ({ username }: { username?: string | null }) => {
                 {/* Achievement Details */}
                 <Box className="!p-4">
                   <Text fw={600} className={`!mb-1 ${isDarkMode ? "!text-gray-100" : "!text-gray-800"}`}>
-                    {achievement.achievement_id || 'Achievement'}
+                    {achievement.name || achievement.achievement_id || 'Achievement'}
                   </Text>
 
                   {achievement.description && (
@@ -118,7 +120,7 @@ const PlayerAchievementCard = ({ username }: { username?: string | null }) => {
 
                   {achievement.unlocked_at && (
                     <Text size="xs" c="dimmed" className="!text-gray-500 !mt-2">
-                      Achieved on: {new Date(achievement.unlocked_at).toLocaleDateString()}
+                      {t("AchievedOn", { defaultValue: "Achieved on" })}: {new Date(achievement.unlocked_at).toLocaleDateString()}
                     </Text>
                   )}
                 </Box>

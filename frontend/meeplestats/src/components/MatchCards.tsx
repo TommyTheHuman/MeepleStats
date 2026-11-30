@@ -77,7 +77,9 @@ const MatchCard = ({ game_name, date, game_duration, game_image, players, winner
             size="sm"
             className="!mb-3"
           >
-            {Array.isArray(winner) && winner.length > 0 ? "Cooperative Win" : "Cooperative Loss"}
+            {Array.isArray(winner) && winner.length > 0
+              ? t("CooperativeWin", { defaultValue: "Cooperative Win" })
+              : t("CooperativeLoss", { defaultValue: "Cooperative Loss" })}
           </Badge>
         )}
 
@@ -112,7 +114,7 @@ const MatchCard = ({ game_name, date, game_duration, game_image, players, winner
         </Text>
 
         {players.map((player, index) => (
-          <Group key={index} justify="space-between" className={`!py-1 ${index < players.length - 1 ? `!border-b ${isDarkMode ? "!border-gray-600" : "!border-gray-50"}` : ''}`}>
+          <Group key={player.id || index} justify="space-between" className={`!py-1 ${index < players.length - 1 ? `!border-b ${isDarkMode ? "!border-gray-600" : "!border-gray-50"}` : ''}`}>
             <Box className="!flex !items-center !gap-1 !max-w-[70%]">
               <Text
                 size="sm"

@@ -1,10 +1,12 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { Box, Button, LoadingOverlay, Textarea, Autocomplete, Image, Title, Text, Grid, Container, Paper, useMantineColorScheme } from "@mantine/core";
-//import { useForm } from "@mantine/form";
+import { useDebouncedValue } from "@mantine/hooks";
+import { notifications } from "@mantine/notifications";
 import { Game } from "../model/Interfaces";
-import { API_URL, JWT_STORAGE } from "../model/Constants";
 import WishListCard from "./WishListCard";
 import { useTranslation } from "react-i18next";
+import { apiJson, errorMessage, jsonBody } from "../api/client";
+import { fetchBggGame, searchBggGames } from "../api/bggApi";
 
 interface ApiResponseItem {
   game_id: string;
@@ -25,6 +27,7 @@ const Wishlist = () => {
   const isDarkMode = colorScheme === "dark";
 
   const [query, setQuery] = useState("");
+  const [debouncedQuery] = useDebouncedValue(query, 400);
   const [suggestions, setSuggestions] = useState<Game[]>([]);
   const [selectedGame, setSelectedGame] = useState<Game | null>(null);
   const [wishlist, setWishlist] = useState<Game[]>([]);
@@ -32,147 +35,108 @@ const Wishlist = () => {
 
   const { t } = useTranslation();
 
-
   useEffect(() => {
-    if (query.length >= 3) {
-      setSuggestions([]); // Clear suggestions
-      searchGames(query); // Search for games
-    } else {
-      setSuggestions([]); // Clear suggestions
-      setSelectedGame(null); // Clear selected game
+    let cancelled = false;
+    if (debouncedQuery.trim().length < 3) {
+      setSuggestions([]);
+      return;
     }
-  }, [query]);
-
-  const searchGames = async (query: string) => {
-    if (query.length < 3) return; // Minimum 3 characters for search query
-    const response = await fetch(`${API_URL}/bgg/search?query=${query}`);
-    const text = await response.text();
-    const parser = new DOMParser();
-    const xml = parser.parseFromString(text, "text/xml");
-    const items = Array.from(xml.querySelectorAll("item")).map((item) => ({
-      bgg_id: item.getAttribute("id") || "",
-      name: item?.querySelector("name")?.getAttribute("value") || "",
-      minPlayers: item?.querySelector("minplayers")?.getAttribute("value") || "",
-      maxPlayers: item?.querySelector("maxplayers")?.getAttribute("value") || "",
-      playingTime: item?.querySelector("playingtime")?.getAttribute("value") || "",
-      thumbnail: item?.querySelector("image")?.textContent || "",
-      yearPublished: item?.querySelector("yearpublished")?.getAttribute("value") ||
-        "Unknown",
-      is_cooperative: false,
-      notes: "",
-      price: "0",
-      isGifted: false,
-      username: "",
-    }));
-
-    console.log(items); // Log the items to see the structure
-
-    // Rimuovi duplicati
-    const uniqueItems = items.filter((item, index, self) =>
-      index === self.findIndex((t) => t.bgg_id === item.bgg_id)
-    );
-    setSuggestions(uniqueItems);
-  };
+    searchBggGames(debouncedQuery)
+      .then((items) => {
+        if (!cancelled) setSuggestions(items);
+      })
+      .catch((error) => {
+        if (cancelled) return;
+        setSuggestions([]);
+        notifications.show({
+          color: "red",
+          title: t("Error", { defaultValue: "Error" }),
+          message: errorMessage(error, t("BggSearchError", { defaultValue: "BoardGameGeek search failed" })),
+        });
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [debouncedQuery, t]);
 
   const handleNotesChange = (e: React.ChangeEvent<HTMLTextAreaElement>) => {
     setSelectedGame((prev) => prev ? { ...prev, notes: e.target.value } : null);
   };
 
   const selectGame = async (id: string) => {
-    const response = await fetch(`${API_URL}/bgg/thing?id=${id}`);
-    const text = await response.text();
-    const parser = new DOMParser();
-    const xml = parser.parseFromString(text, "text/xml");
-    const item = xml.querySelector("item");
-    const details = {
-      name: item?.querySelector("name")?.getAttribute("value") || "",
-      minPlayers: item?.querySelector("minplayers")?.getAttribute("value") || "",
-      maxPlayers: item?.querySelector("maxplayers")?.getAttribute("value") || "",
-      playingTime: item?.querySelector("playingtime")?.getAttribute("value") || "",
-      thumbnail: item?.querySelector("image")?.textContent || "",
-      yearPublished: item?.querySelector("yearpublished")?.getAttribute("value") || "Unknown",
-      is_cooperative: false,
-      notes: "",
-      price: "0",
-      isGifted: false,
-      username: "",
-    };
-    setSelectedGame({ bgg_id: id, ...details });
+    try {
+      const game = await fetchBggGame(id);
+      setSelectedGame(game);
+    } catch (error) {
+      notifications.show({
+        color: "red",
+        title: t("Error", { defaultValue: "Error" }),
+        message: errorMessage(error, t("BggDetailsError", { defaultValue: "Unable to load game details" })),
+      });
+    }
   };
+
+  const fetchWishlist = useCallback(async () => {
+    try {
+      const data = await apiJson<ApiResponseItem[]>("/wishlist", { method: "GET" });
+
+      const mappedData = data.map((item) => ({
+        bgg_id: item.game_id,
+        name: item.game_name,
+        minPlayers: item.min_players,
+        maxPlayers: item.max_players,
+        playingTime: item.average_duration,
+        thumbnail: item.image?.url ?? "",
+        yearPublished: "Unknown",
+        is_cooperative: item.is_cooperative,
+        notes: item.notes,
+        price: "0",
+        isGifted: false,
+        username: item.username,
+      }));
+
+      setWishlist(mappedData);
+    } catch (error) {
+      notifications.show({
+        color: "red",
+        title: t("Error", { defaultValue: "Error" }),
+        message: errorMessage(error, t("WishListLoadError", { defaultValue: "Unable to load the wishlist" })),
+      });
+    }
+  }, [t]);
 
   const addToWishlist = async () => {
     if (!selectedGame) return;
     setLoading(true);
 
-    const requestOptions: RequestInit = {
-      method: "POST",
-    };
-
-    // Check the JWT_STORAGE value and set credentials or headers accordingly
-    if (JWT_STORAGE === "cookie") {
-      requestOptions.credentials = "include";
-      requestOptions.headers = {
-        "Content-Type": "application/json",
-      };
-    } else if (JWT_STORAGE === "localstorage") {
-      requestOptions.headers = {
-        Authorization: `Bearer ${localStorage.getItem("jwt_token")}`,
-        "Content-Type": "application/json"
-      };
-    }
-
-    requestOptions.body = JSON.stringify({
-      game_id: selectedGame.bgg_id,
-      notes: selectedGame.notes,
-    });
-
-    const response = await fetch(`${API_URL}/addwishlist`, requestOptions);
-    if (response.ok) {
+    try {
+      await apiJson("/addwishlist", {
+        method: "POST",
+        ...jsonBody({ game_id: selectedGame.bgg_id, notes: selectedGame.notes }),
+      });
+      notifications.show({
+        color: "green",
+        title: t("Success", { defaultValue: "Success" }),
+        message: t("WishListGameAdded", { defaultValue: "{{name}} added to your wishlist", name: selectedGame.name }),
+      });
+      setSelectedGame(null);
+      setQuery("");
+      setSuggestions([]);
       fetchWishlist();
+    } catch (error) {
+      notifications.show({
+        color: "red",
+        title: t("Error", { defaultValue: "Error" }),
+        message: errorMessage(error, t("WishListAddError", { defaultValue: "Unable to add the game to the wishlist" })),
+      });
+    } finally {
+      setLoading(false);
     }
-    setLoading(false);
-  };
-
-  const fetchWishlist = async () => {
-
-    const requestOptions: RequestInit = {
-      method: "GET",
-    };
-
-    // Check the JWT_STORAGE value and set credentials or headers accordingly
-    if (JWT_STORAGE === "cookie") {
-      requestOptions.credentials = "include";
-    } else if (JWT_STORAGE === "localstorage") {
-      requestOptions.headers = {
-        Authorization: `Bearer ${localStorage.getItem("jwt_token")}`
-      };
-    }
-
-    const response = await fetch(`${API_URL}/wishlist`, requestOptions);
-    const data: ApiResponseItem[] = await response.json();
-    // map data into Game objects
-
-    const mappedData = data.map((item) => ({
-      bgg_id: item.game_id,
-      name: item.game_name,
-      minPlayers: item.min_players,
-      maxPlayers: item.max_players,
-      playingTime: item.average_duration,
-      thumbnail: item.image.url,
-      yearPublished: "Unknown",
-      is_cooperative: item.is_cooperative,
-      notes: item.notes,
-      price: "0",
-      isGifted: false,
-      username: item.username,
-    }));
-
-    setWishlist(mappedData);
   };
 
   useEffect(() => {
     fetchWishlist();
-  }, []);
+  }, [fetchWishlist]);
 
   return (
     <Container size="xl" className="!px-4 md:!px-6">
@@ -208,13 +172,13 @@ const Wishlist = () => {
                 value={query}
                 onChange={(value) => {
                   setQuery(value);
-                  searchGames(value);
+                  if (value.trim().length < 3) {
+                    setSelectedGame(null);
+                  }
                 }}
                 onOptionSubmit={(item) => {
-                  console.log(item);
-                  const itemName = item.split("_")[0];
-                  const itemId = item.split("_")[1];
-                  const selected = suggestions.find((game) => game.name.toLowerCase() === itemName.toLowerCase() && game.bgg_id === itemId);
+                  const itemId = item.substring(item.lastIndexOf("_") + 1);
+                  const selected = suggestions.find((game) => game.bgg_id === itemId);
                   if (selected) {
                     selectGame(selected.bgg_id);
                   }

@@ -46,7 +46,6 @@ const RulebookChatPage = () => {
       setLoading(true);
       try {
         const data = await fetchRulebooks();
-        console.log('Rulebooks loaded:', data);
         setRulebooks(data);
         setError(null);
 
@@ -108,8 +107,8 @@ const RulebookChatPage = () => {
       } catch (err) {
         console.error("Error loading selected rulebook:", err);
         notifications.show({
-          title: "Error",
-          message: "Failed to load the selected rulebook",
+          title: t("Error", { defaultValue: "Error" }),
+          message: t("RulebookChatLoadError", { defaultValue: "Failed to load the selected rulebook" }),
           color: "red",
         });
       }
@@ -118,10 +117,15 @@ const RulebookChatPage = () => {
     if (selectedRulebookId) {
       loadSelectedRulebook();
     }
-  }, [selectedRulebookId, rulebooks, navigate]);
+  }, [selectedRulebookId, rulebooks, navigate, t]);
+
+  // Conversation belongs to a single rulebook: start fresh when switching
+  useEffect(() => {
+    setMessages([]);
+  }, [selectedRulebookId]);
 
   const handleSendMessage = async () => {
-    if (!message.trim() || !selectedRulebookId) return;
+    if (!message.trim() || !selectedRulebookId || chatLoading) return;
 
     // Add user message
     const userMessage: Message = {
@@ -162,8 +166,8 @@ const RulebookChatPage = () => {
       ));
     } catch (err) {
       // Update bot message with error
-      let errorMessage = "Failed to get an answer. Please try again.";
-      if (err instanceof Error) {
+      let errorMessage = t("RulebookChatAnswerError", { defaultValue: "Failed to get an answer. Please try again." });
+      if (err instanceof Error && err.message) {
         errorMessage = err.message;
       }
 
@@ -179,7 +183,7 @@ const RulebookChatPage = () => {
       ));
 
       notifications.show({
-        title: "Error",
+        title: t("Error", { defaultValue: "Error" }),
         message: errorMessage,
         color: "red",
       });

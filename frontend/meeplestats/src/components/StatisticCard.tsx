@@ -4,8 +4,9 @@ import { fetchStatistics } from "../api/statisticApi";
 import { Badge, Card, Group, Loader, Paper, RingProgress, Select, Stack, Text, TextInput, useMantineColorScheme } from "@mantine/core";
 import { DateInput, DateValue, MonthPickerInput, YearPickerInput } from "@mantine/dates";
 import { IconChartBar, IconTrophy } from "@tabler/icons-react";
-import { API_URL, FilterTypes, JWT_STORAGE } from "../model/Constants";
+import { FilterTypes } from "../model/Constants";
 import { useTranslation } from "react-i18next";
+import { apiJson, errorMessage } from "../api/client";
 
 
 const StatisticCard = ({ endpoint, title, filters }: StatisticCardInterface) => {
@@ -23,66 +24,53 @@ const StatisticCard = ({ endpoint, title, filters }: StatisticCardInterface) => 
 
   const { t } = useTranslation();
 
-  // Fetch games and players data for filter options
-  useEffect(() => {
-    const requestOptions: RequestInit = {
-      method: "GET",
-    };
-    // Check the JWT_STORAGE value and set credentials or headers accordingly
-    if (JWT_STORAGE === "cookie") {
-      requestOptions.credentials = "include";
-    } else if (JWT_STORAGE === "localstorage") {
-      requestOptions.headers = {
-        Authorization: `Bearer ${localStorage.getItem("jwt_token")}`,
-      };
-    }
+  const needsGames = !!filters?.some((filter) => filter.value === "game_name");
+  const needsPlayers = !!filters?.some((filter) => filter.value === "username");
 
-    fetch(`${API_URL}/games`, requestOptions)
-      .then((response) => response.json())
-      .then((data: Game[]) => {
-        const sortedGames = data.sort((a, b) => a.name.localeCompare(b.name));
-        setGames(sortedGames);
-      })
+  // Fetch games and players data for filter options (only when a filter needs them)
+  useEffect(() => {
+    if (!needsGames) return;
+    apiJson<Game[]>("/games", { method: "GET" })
+      .then((data) => setGames([...data].sort((a, b) => a.name.localeCompare(b.name))))
       .catch((error) => console.error("Error fetching games:", error));
-  }, []);
+  }, [needsGames]);
 
   useEffect(() => {
-    fetch(`${API_URL}/players`)
-      .then((response) => response.json())
-      .then((data: Player[]) => {
-        const sortedPlayers = data.sort((a, b) =>
-          a.username.localeCompare(b.username)
-        );
-        setPlayers(sortedPlayers);
-      })
+    if (!needsPlayers) return;
+    apiJson<Player[]>("/players", { method: "GET" })
+      .then((data) => setPlayers([...data].sort((a, b) => a.username.localeCompare(b.username))))
       .catch((error) => console.error("Error fetching players:", error));
-  }, []);
+  }, [needsPlayers]);
 
 
   useEffect(() => {
+    let cancelled = false;
     const loadData = async () => {
       setLoading(true);
       try {
-        // Filter out any empty values from the filterValues object
-        Object.keys(filterValues).forEach((key) => (filterValues[key] === "" && delete filterValues[key]));
-        const result = await fetchStatistics(endpoint, filterValues);
+        // Filter out any empty values without mutating state
+        const params = Object.fromEntries(Object.entries(filterValues).filter(([, value]) => value !== ""));
+        const result = await fetchStatistics(endpoint, params);
+        if (cancelled) return;
         setData(result);
         setError(null);
       } catch (error) {
-        if (error instanceof Error) {
-          setError(error.message);
-        } else {
-          setError(String(error));
-        }
+        if (cancelled) return;
+        setError(errorMessage(error, t("StatisticCardError", { defaultValue: "Unable to load this statistic" })));
       } finally {
-        setLoading(false);
+        if (!cancelled) {
+          setLoading(false);
+        }
       }
     };
     loadData();
-  }, [endpoint, filterValues]);
+    return () => {
+      cancelled = true;
+    };
+  }, [endpoint, filterValues, t]);
 
   const renderData = () => {
-    if (!data) return <Text className="!text-center !text-gray-500 !py-6">No data available</Text>;
+    if (!data) return <Text className="!text-center !text-gray-500 !py-6">{t("NoDataAvailable", { defaultValue: "No data available" })}</Text>;
 
     if (data.type === "number") {
       return (
@@ -203,18 +191,20 @@ const StatisticCard = ({ endpoint, title, filters }: StatisticCardInterface) => 
 
 
 
-    return <Text className="!text-center !text-gray-500 !py-6">No data available</Text>;
+    return <Text className="!text-center !text-gray-500 !py-6">{t("NoDataAvailable", { defaultValue: "No data available" })}</Text>;
   };
 
   const handleFilterChange = (key: string, value: string) => {
-    setFilterValues({ ...filterValues, [key]: value });
+    setFilterValues((previous) => ({ ...previous, [key]: value }));
   };
 
   const formatDate = (date: DateValue) => {
     if (date === null) {
       return '';
     } else {
-      return date.getFullYear() + '-' + (date.getMonth() + 1) + '-' + date.getDate();
+      const month = String(date.getMonth() + 1).padStart(2, '0');
+      const day = String(date.getDate()).padStart(2, '0');
+      return `${date.getFullYear()}-${month}-${day}`;
     }
   }
 
@@ -319,10 +309,10 @@ const StatisticCard = ({ endpoint, title, filters }: StatisticCardInterface) => 
                   key={filter.value}
                   valueFormat="MMMM"
                   clearable
-                  value={filterValues[filter.value] ? new Date(new Date().getFullYear(), parseInt(filterValues[filter.value]), 1) : null}
+                  value={filterValues[filter.value] ? new Date(new Date().getFullYear(), parseInt(filterValues[filter.value]) - 1, 1) : null}
                   minDate={new Date(new Date().getFullYear(), 0, 1)}
                   maxDate={new Date(new Date().getFullYear(), 11, 31)}
-                  onChange={(date) => handleFilterChange(filter.value, date?.getMonth().toString() || '')}
+                  onChange={(date) => handleFilterChange(filter.value, date ? String(date.getMonth() + 1) : '')}
                   styles={{
                     root: { marginBottom: 5 },
                     input: { borderRadius: 8 }
@@ -335,7 +325,7 @@ const StatisticCard = ({ endpoint, title, filters }: StatisticCardInterface) => 
                   label={filter.label}
                   key={filter.value}
                   clearable
-                  value={filterValues[filter.value] ? new Date(filterValues[filter.value]) : null}
+                  value={filterValues[filter.value] ? new Date(parseInt(filterValues[filter.value]), 0, 1) : null}
                   onChange={(date) => handleFilterChange(filter.value, date?.getFullYear().toString() || '')}
                   styles={{
                     root: { marginBottom: 5 },

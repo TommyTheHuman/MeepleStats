@@ -1,11 +1,14 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { Game } from "../model/Interfaces";
-import { API_URL, JWT_STORAGE } from "../model/Constants";
 import { Button, Container, Grid, Modal, Paper, useMantineColorScheme, Text, Title, Image, Autocomplete, Group, Divider, ActionIcon, Stack, Tooltip } from "@mantine/core";
+import { useDebouncedValue } from "@mantine/hooks";
+import { notifications } from "@mantine/notifications";
 import GameCard from "../components/GameCard";
 import { IconPlus } from "@tabler/icons-react";
 import { SiBoardgamegeek } from "react-icons/si";
 import { useTranslation } from "react-i18next";
+import { apiJson, errorMessage, jsonBody } from "../api/client";
+import { fetchBggGame, searchBggGames } from "../api/bggApi";
 
 interface ApiResponseItem {
   bgg_id: string;
@@ -31,153 +34,115 @@ const GamesPage = () => {
 
   const [games, setGames] = useState<Game[]>([]);
   const [query, setQuery] = useState("");
+  const [debouncedQuery] = useDebouncedValue(query, 400);
   const [suggestions, setSuggestions] = useState<Game[]>([]);
   const [selectedGame, setSelectedGame] = useState<Game | null>(null);
-  //const [loading, setLoading] = useState(false);
+  const [adding, setAdding] = useState(false);
   const [modalOpened, setModalOpened] = useState(false);
 
   const { t } = useTranslation();
 
-  useEffect(() => {
-    if (query.length >= 3) {
-      setSuggestions([]); // Clear suggestions
-      searchGames(query); // Search for games
-    } else {
-      setSuggestions([]); // Clear suggestions
-      setSelectedGame(null); // Clear selected game
+  const fetchGames = useCallback(async () => {
+    try {
+      const [data, bgg_ids] = await Promise.all([
+        apiJson<ApiResponseItem[]>("/games", { method: "GET" }),
+        apiJson<string[]>("/getGamesWithRules", { method: "GET" }).catch(() => [] as string[]),
+      ]);
+
+      const mappedGames = data.map((game) => ({
+        bgg_id: game.bgg_id,
+        name: game.name,
+        minPlayers: game.min_players,
+        maxPlayers: game.max_players,
+        playingTime: game.average_duration,
+        thumbnail: game.image?.url ?? "",
+        yearPublished: "Unknown",
+        is_cooperative: game.is_cooperative,
+        notes: game.notes,
+        price: game.price || "", // Ensure price field is included
+        isGifted: game.isGifted || false, // Ensure isGift field is included
+        username: game.username || "",
+        hasRules: bgg_ids.includes(game.bgg_id), // Add hasRules flag based on bgg_ids
+        location: game.location || "", // Ensure location field is included
+      }));
+
+      // Sort games by name
+      mappedGames.sort((a, b) => a.name.localeCompare(b.name));
+
+      setGames(mappedGames);
+    } catch (error) {
+      notifications.show({
+        color: "red",
+        title: t("Error", { defaultValue: "Error" }),
+        message: errorMessage(error, t("GamesPageLoadError", { defaultValue: "Unable to load the collection" })),
+      });
     }
-  }, [query]);
-
-  const fetchGames = async () => {
-    const requestOptions: RequestInit = {
-      method: "GET",
-    };
-    // Check the JWT_STORAGE value and set credentials or headers accordingly
-    if (JWT_STORAGE === "cookie") {
-      requestOptions.credentials = "include";
-    } else if (JWT_STORAGE === "localstorage") {
-      requestOptions.headers = {
-        Authorization: `Bearer ${localStorage.getItem("jwt_token")}`,
-      };
-    }
-
-
-    const [gamesResponse, rulesResponse] = await Promise.all([
-      fetch(`${API_URL}/games`, requestOptions),
-      fetch(`${API_URL}/getGamesWithRules`, requestOptions),
-    ]);
-    const data: ApiResponseItem[] = await gamesResponse.json();
-    const bgg_ids = await rulesResponse.json();
-
-    const mappedGames = data.map((game) => ({
-      bgg_id: game.bgg_id,
-      name: game.name,
-      minPlayers: game.min_players,
-      maxPlayers: game.max_players,
-      playingTime: game.average_duration,
-      thumbnail: game.image.url,
-      yearPublished: "Unknown",
-      is_cooperative: game.is_cooperative,
-      notes: game.notes,
-      price: game.price || "", // Ensure price field is included
-      isGifted: game.isGifted || false, // Ensure isGift field is included
-      username: game.username || "", // Get username from local storage
-      hasRules: bgg_ids.includes(game.bgg_id), // Add hasRules flag based on bgg_ids
-      location: game.location || "", // Ensure location field is included
-    }));
-
-    // Sort games by name
-    mappedGames.sort((a, b) => a.name.localeCompare(b.name));
-
-    setGames(mappedGames);
-  };
+  }, [t]);
 
   useEffect(() => {
     fetchGames();
-  }, []);
+  }, [fetchGames]);
 
-  const searchGames = async (query: string) => {
-    if (query.length < 3) return; // Minimum 3 characters for search query
-    const response = await fetch(`${API_URL}/bgg/search?query=${query}`);
-    const text = await response.text();
-    const parser = new DOMParser();
-    const xml = parser.parseFromString(text, "text/xml");
-    const items = Array.from(xml.querySelectorAll("item")).map((item) => ({
-      bgg_id: item.getAttribute("id") || "",
-      name: item?.querySelector("name")?.getAttribute("value") || "",
-      minPlayers: item?.querySelector("minplayers")?.getAttribute("value") || "",
-      maxPlayers: item?.querySelector("maxplayers")?.getAttribute("value") || "",
-      playingTime: item?.querySelector("playingtime")?.getAttribute("value") || "",
-      thumbnail: item?.querySelector("image")?.textContent || "",
-      yearPublished: item?.querySelector("yearpublished")?.getAttribute("value") ||
-        "Unknown",
-      is_cooperative: false,
-      notes: "",
-      price: "0",
-      isGifted: false,
-      username: "",
-    }));
-
-    // Remove duplicates
-    const uniqueItems = items.filter((item, index, self) =>
-      index === self.findIndex((t) => t.bgg_id === item.bgg_id)
-    );
-    setSuggestions(uniqueItems);
-  };
+  useEffect(() => {
+    let cancelled = false;
+    if (debouncedQuery.trim().length < 3) {
+      setSuggestions([]);
+      return;
+    }
+    searchBggGames(debouncedQuery)
+      .then((items) => {
+        if (!cancelled) setSuggestions(items);
+      })
+      .catch((error) => {
+        if (cancelled) return;
+        setSuggestions([]);
+        notifications.show({
+          color: "red",
+          title: t("Error", { defaultValue: "Error" }),
+          message: errorMessage(error, t("BggSearchError", { defaultValue: "BoardGameGeek search failed" })),
+        });
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [debouncedQuery, t]);
 
   const selectGame = async (id: string) => {
-    const response = await fetch(`${API_URL}/bgg/thing?id=${id}`);
-    const text = await response.text();
-    const parser = new DOMParser();
-    const xml = parser.parseFromString(text, "text/xml");
-    const item = xml.querySelector("item");
-    const details = {
-      name: item?.querySelector("name")?.getAttribute("value") || "",
-      minPlayers: item?.querySelector("minplayers")?.getAttribute("value") || "",
-      maxPlayers: item?.querySelector("maxplayers")?.getAttribute("value") || "",
-      playingTime: item?.querySelector("playingtime")?.getAttribute("value") || "",
-      thumbnail: item?.querySelector("image")?.textContent || "",
-      yearPublished: item?.querySelector("yearpublished")?.getAttribute("value") || "Unknown",
-      is_cooperative: false,
-      notes: "",
-      price: "0",
-      isGifted: false,
-      username: "",
-    };
-    setSelectedGame({ bgg_id: id, ...details });
+    try {
+      const game = await fetchBggGame(id);
+      setSelectedGame(game);
+    } catch (error) {
+      notifications.show({
+        color: "red",
+        title: t("Error", { defaultValue: "Error" }),
+        message: errorMessage(error, t("BggDetailsError", { defaultValue: "Unable to load game details" })),
+      });
+    }
   };
 
   const addGame = async () => {
-    if (!selectedGame) return;
-    //setLoading(true);
+    if (!selectedGame || adding) return;
+    setAdding(true);
+    const gameName = selectedGame.name;
 
-    const requestOptions: RequestInit = {
-      method: "POST",
-    };
-
-    if (JWT_STORAGE === "cookie") {
-      requestOptions.credentials = "include";
-      requestOptions.headers = {
-        "Content-Type": "application/json",
-      };
-    } else if (JWT_STORAGE === "localstorage") {
-      requestOptions.headers = {
-        Authorization: `Bearer ${localStorage.getItem("jwt_token")}`,
-        "Content-Type": "application/json"
-      };
-    }
-
-
-    requestOptions.body = JSON.stringify({
-      game_id: selectedGame.bgg_id,
-    });
-
-    const response = await fetch(`${API_URL}/addGame`, requestOptions);
-    if (response.ok) {
+    try {
+      await apiJson("/addGame", { method: "POST", ...jsonBody({ game_id: selectedGame.bgg_id }) });
+      notifications.show({
+        color: "green",
+        title: t("Success", { defaultValue: "Success" }),
+        message: t("GamesPageGameAdded", { defaultValue: "{{name}} added to your collection", name: gameName }),
+      });
+      handleCloseModal();
       fetchGames();
+    } catch (error) {
+      notifications.show({
+        color: "red",
+        title: t("Error", { defaultValue: "Error" }),
+        message: errorMessage(error, t("GamesPageGameAddError", { defaultValue: "Unable to add the game" })),
+      });
+    } finally {
+      setAdding(false);
     }
-
-    //setLoading(false);
   };
 
   const handleCloseModal = () => {
@@ -246,12 +211,13 @@ const GamesPage = () => {
           value={query}
           onChange={(value) => {
             setQuery(value);
-            searchGames(value);
+            if (value.trim().length < 3) {
+              setSelectedGame(null);
+            }
           }}
           onOptionSubmit={(item) => {
-            const itemName = item.split("_")[0];
-            const itemId = item.split("_")[1];
-            const selected = suggestions.find((game) => game.name.toLowerCase() === itemName.toLowerCase() && game.bgg_id === itemId);
+            const itemId = item.substring(item.lastIndexOf("_") + 1);
+            const selected = suggestions.find((game) => game.bgg_id === itemId);
             if (selected) {
               selectGame(selected.bgg_id);
             }
@@ -351,18 +317,19 @@ const GamesPage = () => {
                     </Tooltip>
                   </Group>
                   <Text size="sm" c={isDarkMode ? "gray.3" : "gray.7"}>
-                    <b>Players:</b> {selectedGame.minPlayers} - {selectedGame.maxPlayers}
+                    <b>{t("GamesPagePlayers", { defaultValue: "Players" })}:</b> {selectedGame.minPlayers} - {selectedGame.maxPlayers}
                   </Text>
                   <Text size="sm" c={isDarkMode ? "gray.3" : "gray.7"}>
-                    <b>Duration:</b> {selectedGame.playingTime} minutes
+                    <b>{t("GamesPageDuration", { defaultValue: "Duration" })}:</b> {selectedGame.playingTime} {t("GamesPageMinutes", { defaultValue: "minutes" })}
                   </Text>
                   <Text size="xs" c={isDarkMode ? "gray.5" : "gray.6"} mt={2}>
-                    Year: {selectedGame.yearPublished}
+                    {t("GamesPageYear", { defaultValue: "Year" })}: {selectedGame.yearPublished}
                   </Text>
                 </Stack>
               </Group>
               <Button
-                onClick={() => { addGame(); handleCloseModal(); }}
+                onClick={addGame}
+                loading={adding}
                 fullWidth
                 mt="md"
                 size="md"

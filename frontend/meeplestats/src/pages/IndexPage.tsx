@@ -1,11 +1,12 @@
 import { Container, Grid, Title, Text, Button, Group, Select, useMantineColorScheme } from "@mantine/core";
-import StatisticCard from "../components/StatisticCard"; // Adjust the path as necessary
-import { API_URL, FilterTypes, JWT_STORAGE } from "../model/Constants";
+import StatisticCard from "../components/StatisticCard";
+import { FilterTypes } from "../model/Constants";
 import PlayerAchievementCard from "../components/PlayerAchievementCard";
 import { IconUser } from "@tabler/icons-react";
 import { useState, useEffect } from "react";
 import { Player } from "../model/Interfaces";
 import { useTranslation } from "react-i18next";
+import { apiJson } from "../api/client";
 
 const filterTypeOptions = {
   startDate: { label: "Start Date", value: "start_date", type: FilterTypes.date },
@@ -27,25 +28,19 @@ export default function IndexPage() {
 
   // Fetch players for dropdown
   useEffect(() => {
-    const requestOptions: RequestInit = {
-      method: "GET",
-    };
-    if (JWT_STORAGE === "cookie") {
-      requestOptions.credentials = "include";
-    } else if (JWT_STORAGE === "localstorage") {
-      requestOptions.headers = {
-        Authorization: `Bearer ${localStorage.getItem("jwt_token")}`,
-      };
-    }
-
-    fetch(`${API_URL}/players`, requestOptions)
-      .then((response) => response.json())
-      .then((data: Player[]) => {
-        setPlayers(data);
+    let cancelled = false;
+    apiJson<Player[]>("/players", { method: "GET" })
+      .then((data) => {
+        if (!cancelled && Array.isArray(data)) {
+          setPlayers([...data].sort((a, b) => a.username.localeCompare(b.username)));
+        }
       })
       .catch((error) => {
         console.error("Error fetching players:", error);
       });
+    return () => {
+      cancelled = true;
+    };
   }, []);
   const endpoints = [
     { endpoint: "totHours", title: t("TotalHoursAchTitle", { defaultValue: "Total Hours" }), filters: [filterTypeOptions.startDate, filterTypeOptions.endDate] },
@@ -103,7 +98,7 @@ export default function IndexPage() {
               onClick={() => setSelectedUsername(null)}
               className={`!transition-colors ${isDarkMode ? "!bg-gray-700 !text-gray-200 hover:!bg-gray-600" : "!bg-blue-50 !text-blue-600 hover:!bg-blue-100"}`}
             >
-              My Achievements
+              {t("MyAchievements", { defaultValue: "My Achievements" })}
             </Button>
           </Group>
         </Group>

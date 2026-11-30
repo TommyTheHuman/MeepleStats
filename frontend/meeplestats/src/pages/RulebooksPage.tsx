@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { fetchRulebooks, deleteRulebook, uploadRulebook } from "../api/rulebooksApi";
 import { RulebookInterface, Game } from "../model/Interfaces";
-import { API_URL, JWT_STORAGE } from "../model/Constants";
+import { API_URL } from "../model/Constants";
 import { Container, Title, Paper, Group, Text, Button, FileInput, Autocomplete, LoadingOverlay, Box, Badge, Stack, Card, ActionIcon, Tooltip, Alert, rem, Modal, Grid, useMantineColorScheme } from "@mantine/core";
 import { useDisclosure } from "@mantine/hooks";
 import { notifications } from "@mantine/notifications";
@@ -9,6 +9,7 @@ import { IconAlertCircle, IconFileUpload, IconTrash, IconX, IconBook } from "@ta
 import { useContext } from "react";
 import { AuthContext } from "../components/AuthContext";
 import { useTranslation } from "react-i18next";
+import { apiJson, errorMessage } from "../api/client";
 
 const RulebooksPage = () => {
   const { colorScheme } = useMantineColorScheme();
@@ -30,63 +31,50 @@ const RulebooksPage = () => {
 
   // Fetch games for the dropdown
   useEffect(() => {
-    const fetchGames = async () => {
-      try {
-        const requestOptions: RequestInit = {
-          method: "GET",
-        };
-
-        if (JWT_STORAGE === "cookie") {
-          requestOptions.credentials = "include";
-        } else if (JWT_STORAGE === "localstorage") {
-          requestOptions.headers = {
-            Authorization: `Bearer ${localStorage.getItem("jwt_token")}`,
-          };
+    let cancelled = false;
+    apiJson<Game[]>("/games", { method: "GET" })
+      .then((data) => {
+        if (!cancelled && Array.isArray(data)) {
+          setGames([...data].sort((a, b) => a.name.localeCompare(b.name)));
         }
-
-        const response = await fetch(`${API_URL}/games`, requestOptions);
-        const data: Game[] = await response.json();
-        const sortedGames = data.sort((a, b) => a.name.localeCompare(b.name));
-        setGames(sortedGames);
-      } catch (err) {
-        console.error("Error fetching games:", err);
-      }
+      })
+      .catch((err) => console.error("Error fetching games:", err));
+    return () => {
+      cancelled = true;
     };
-
-    fetchGames();
   }, []);
 
   // Fetch rulebooks
   useEffect(() => {
+    let cancelled = false;
     const loadRulebooks = async () => {
       setLoading(true);
       try {
         const data = await fetchRulebooks();
-        console.log('Rulebooks loaded:', data);
+        if (cancelled) return;
         setRulebooks(data);
         setError(null);
       } catch (err) {
-        console.error('Failed to load rulebooks:', err);
-        if (err instanceof Error) {
-          setError(err.message);
-        } else {
-          setError(String(err));
-        }
+        if (cancelled) return;
+        setError(errorMessage(err, t("RulebooksLoadError", { defaultValue: "Unable to load rulebooks" })));
       } finally {
-        setLoading(false);
+        if (!cancelled) setLoading(false);
       }
     };
 
     if (isLoggedIn) {
       loadRulebooks();
     }
-  }, [isLoggedIn]);
+    return () => {
+      cancelled = true;
+    };
+  }, [isLoggedIn, t]);
 
   const handleUpload = async () => {
     if (!file || !selectedGame) {
       notifications.show({
-        title: "Error",
-        message: "Please select a game and a PDF file",
+        title: t("Error", { defaultValue: "Error" }),
+        message: t("RulebooksSelectGameAndFile", { defaultValue: "Please select a game and a PDF file" }),
         color: "red",
       });
       return;
@@ -94,8 +82,8 @@ const RulebooksPage = () => {
 
     if (!file.name.toLowerCase().endsWith(".pdf")) {
       notifications.show({
-        title: "Error",
-        message: "Only PDF files are allowed",
+        title: t("Error", { defaultValue: "Error" }),
+        message: t("RulebooksOnlyPdf", { defaultValue: "Only PDF files are allowed" }),
         color: "red",
       });
       return;
@@ -104,8 +92,7 @@ const RulebooksPage = () => {
     setUploadLoading(true);
 
     try {
-      const response = await uploadRulebook(file, selectedGame.bgg_id, selectedGame.name);
-      console.log('Upload response:', response);
+      await uploadRulebook(file, selectedGame.bgg_id, selectedGame.name);
 
       // Refresh rulebooks list
       const data = await fetchRulebooks();
@@ -117,19 +104,14 @@ const RulebooksPage = () => {
       setQuery("");
 
       notifications.show({
-        title: "Success",
-        message: "Rulebook uploaded successfully",
+        title: t("Success", { defaultValue: "Success" }),
+        message: t("RulebooksUploaded", { defaultValue: "Rulebook uploaded successfully" }),
         color: "green",
       });
     } catch (err) {
-      let errorMessage = "Failed to upload rulebook";
-      if (err instanceof Error) {
-        errorMessage = err.message;
-      }
-
       notifications.show({
-        title: "Error",
-        message: errorMessage,
+        title: t("Error", { defaultValue: "Error" }),
+        message: errorMessage(err, t("RulebooksUploadError", { defaultValue: "Failed to upload rulebook" })),
         color: "red",
       });
     } finally {
@@ -149,22 +131,17 @@ const RulebooksPage = () => {
       await deleteRulebook(deleteId);
 
       // Remove from state
-      setRulebooks(rulebooks.filter(rulebook => rulebook._id !== deleteId));
+      setRulebooks((previous) => previous.filter(rulebook => rulebook._id !== deleteId));
 
       notifications.show({
-        title: "Success",
-        message: "Rulebook deleted successfully",
+        title: t("Success", { defaultValue: "Success" }),
+        message: t("RulebooksDeleted", { defaultValue: "Rulebook deleted successfully" }),
         color: "green",
       });
     } catch (err) {
-      let errorMessage = "Failed to delete rulebook";
-      if (err instanceof Error) {
-        errorMessage = err.message;
-      }
-
       notifications.show({
-        title: "Error",
-        message: errorMessage,
+        title: t("Error", { defaultValue: "Error" }),
+        message: errorMessage(err, t("RulebooksDeleteError", { defaultValue: "Failed to delete rulebook" })),
         color: "red",
       });
     } finally {

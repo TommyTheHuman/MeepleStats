@@ -2,12 +2,12 @@ import { Card, Checkbox, Image, TextInput, Text, Button, Stack, Group, Badge, To
 import { useMantineColorScheme } from "@mantine/core";
 import { Game } from "../model/Interfaces";
 import { useState } from "react";
-import { API_URL, JWT_STORAGE } from "../model/Constants";
 import { notifications } from "@mantine/notifications";
 import { IconBook2 } from "@tabler/icons-react";
 import { SiBoardgamegeek } from "react-icons/si";
 import { GiCardJoker } from "react-icons/gi";
 import { useTranslation } from "react-i18next";
+import { apiJson, errorMessage, jsonBody } from "../api/client";
 
 const GameCard = ({ game }: { game: Game }) => {
 
@@ -15,6 +15,7 @@ const GameCard = ({ game }: { game: Game }) => {
   const [price, setPrice] = useState(game.price);
   const [isGifted, setIsGifted] = useState(game.isGifted);
   const [location, setLocation] = useState(game.location);
+  const [saving, setSaving] = useState(false);
   const { colorScheme } = useMantineColorScheme();
   const isDarkMode = colorScheme === "dark";
 
@@ -34,50 +35,33 @@ const GameCard = ({ game }: { game: Game }) => {
 
   // Function to update the game object
   const updateGame = async () => {
+    if (saving) return;
+    setSaving(true);
 
-    const requestOptions: RequestInit = {
-      method: "POST",
-    };
-
-    // Check the JWT_STORAGE value and set credentials or headers accordingly
-    if (JWT_STORAGE === "cookie") {
-      requestOptions.credentials = "include";
-      requestOptions.headers = {
-        "Content-Type": "application/json",
-      };
-    } else if (JWT_STORAGE === "localstorage") {
-      requestOptions.headers = {
-        Authorization: `Bearer ${localStorage.getItem("jwt_token")}`,
-        "Content-Type": "application/json"
-      };
-    }
-
-    requestOptions.body = JSON.stringify({
-      game_id: game.bgg_id,
-      price: price,
-      isGifted: isGifted,
-      location: location
-    });
-
-    console.log(requestOptions.body);
-
-    const response = await fetch(`${API_URL}/updateGames`, requestOptions);
-    if (response.ok) {
-      // Notify the user that the game has been updated
-      notifications.show({
-        color: "Green",
-        title: "Success",
-        message: "Game updated successfully",
+    try {
+      await apiJson("/updateGames", {
+        method: "POST",
+        ...jsonBody({
+          game_id: game.bgg_id,
+          price: price,
+          isGifted: isGifted,
+          location: location,
+        }),
       });
-    } else {
-      // Notify the user that the game has not been updated
       notifications.show({
-        color: "Red",
-        title: "Error",
-        message: "Game not updated",
+        color: "green",
+        title: t("Success", { defaultValue: "Success" }),
+        message: t("GameCardUpdated", { defaultValue: "Game updated successfully" }),
       });
+    } catch (error) {
+      notifications.show({
+        color: "red",
+        title: t("Error", { defaultValue: "Error" }),
+        message: errorMessage(error, t("GameCardUpdateError", { defaultValue: "Game not updated" })),
+      });
+    } finally {
+      setSaving(false);
     }
-
   };
 
   return (
@@ -231,6 +215,7 @@ const GameCard = ({ game }: { game: Game }) => {
           variant="light"
           radius="md"
           onClick={updateGame}
+          loading={saving}
           className={`!font-medium !transition-colors !text-sm !px-4 !py-1.5 active:!scale-95 ${isDarkMode
             ? "!bg-gray-700 !text-gray-200 hover:!bg-gray-600"
             : "!bg-blue-50 !text-blue-600 hover:!bg-blue-100"
