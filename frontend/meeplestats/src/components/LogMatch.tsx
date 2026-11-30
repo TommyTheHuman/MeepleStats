@@ -1,14 +1,32 @@
 import { Box, Button, Group, LoadingOverlay, TextInput, Textarea, Select, Checkbox, NumberInput, Divider, Grid, Paper, Stack, Title, Text as MantineText, useMantineColorScheme } from "@mantine/core";
 import { useForm } from "@mantine/form";
 import { useEffect, useState } from "react";
-//import { notifications } from "@mantine/notifications";
 import { useNavigate } from "react-router";
 import { PillsInput, Pill, Combobox, CheckIcon, useCombobox } from "@mantine/core";
 import { Game, Player } from "../model/Interfaces";
-import { API_URL, JWT_STORAGE } from "../model/Constants";
 import { notifications } from "@mantine/notifications";
 import { useTranslation } from "react-i18next";
+import { apiFetch, apiJson, errorMessage, extractErrorMessage, jsonBody } from "../api/client";
 
+// Local date formatted as YYYY-MM-DD (toISOString would shift the day near midnight)
+const todayLocalIso = (): string => {
+  const now = new Date();
+  const month = String(now.getMonth() + 1).padStart(2, "0");
+  const day = String(now.getDate()).padStart(2, "0");
+  return `${now.getFullYear()}-${month}-${day}`;
+};
+
+interface CollectionGame extends Game {
+  type?: string;
+}
+
+interface LogMatchResponse {
+  message: string;
+  match_id?: string;
+  warnings?: string[];
+}
+
+const ADD_GUEST_PREFIX = "__add_guest__:";
 
 const LogMatch = () => {
   const navigate = useNavigate();
@@ -16,6 +34,7 @@ const LogMatch = () => {
   const [games, setGames] = useState<Game[]>([]);
   const [players, setPlayers] = useState<Player[]>([]);
   const [teams, setTeams] = useState<string[]>([]);
+  const [creatingGuest, setCreatingGuest] = useState(false);
 
   const [search, setSearch] = useState("");
   const combobox = useCombobox({
@@ -33,7 +52,7 @@ const LogMatch = () => {
       game: "",
       game_id: "",
       note: "",
-      date: new Date().toISOString().split("T")[0],
+      date: todayLocalIso(),
       image: null as File | null,
       players: [] as Player[],
       duration: "",
@@ -44,72 +63,134 @@ const LogMatch = () => {
       useManualWinner: false,
       manualWinner: "",
     },
+    validate: {
+      game_id: (value) => (value ? null : t("LogMatchValidationGame", { defaultValue: "Select a game" })),
+      date: (value) => (/^\d{4}-\d{2}-\d{2}$/.test(value) ? null : t("LogMatchValidationDate", { defaultValue: "Enter a valid date" })),
+      duration: (value) => {
+        const minutes = Number(value);
+        return value !== "" && Number.isFinite(minutes) && minutes >= 0
+          ? null
+          : t("LogMatchValidationDuration", { defaultValue: "Enter the duration in minutes" });
+      },
+      players: (value) => (value.length > 0 ? null : t("LogMatchValidationPlayers", { defaultValue: "Add at least one player" })),
+      winningTeam: (value, values) =>
+        values.isTeamMatch && !values.isCooperative && !value
+          ? t("LogMatchValidationWinningTeam", { defaultValue: "Select the winning team" })
+          : null,
+      manualWinner: (value, values) =>
+        values.useManualWinner && !values.isCooperative && !values.isTeamMatch && !value
+          ? t("LogMatchValidationManualWinner", { defaultValue: "Select the winner" })
+          : null,
+    },
   });
 
   useEffect(() => {
-    const requestOptions: RequestInit = {
-      method: "GET",
-    };
-    // Check the JWT_STORAGE value and set credentials or headers accordingly
-    if (JWT_STORAGE === "cookie") {
-      requestOptions.credentials = "include";
-    } else if (JWT_STORAGE === "localstorage") {
-      requestOptions.headers = {
-        Authorization: `Bearer ${localStorage.getItem("jwt_token")}`,
-      };
-    }
-
-    fetch(`${API_URL}/games`, requestOptions)
-      .then((response) => response.json())
-      .then((data: Game[]) => {
-        const sortedGames = data.sort((a, b) => a.name.localeCompare(b.name));
-        setGames(sortedGames);
+    apiJson<CollectionGame[]>("/games", { method: "GET" })
+      .then((data) => {
+        // Matches are logged on base games only; expansions are linked to them server side
+        const baseGames = data.filter((game) => game.type !== "expansion");
+        setGames(baseGames.sort((a, b) => a.name.localeCompare(b.name)));
       })
-      .catch((error) => console.error("Error fetching games:", error));
-  }, []);
+      .catch((error) => {
+        notifications.show({
+          color: "red",
+          title: t("Error", { defaultValue: "Error" }),
+          message: errorMessage(error, t("LogMatchGamesLoadError", { defaultValue: "Unable to load your games" })),
+        });
+      });
+  }, [t]);
 
   useEffect(() => {
-    fetch(`${API_URL}/players`)
-      .then((response) => response.json())
-      .then((data: Player[]) => {
-        const sortedPlayers = data.sort((a, b) =>
-          a.username.localeCompare(b.username)
-        );
-        setPlayers(sortedPlayers);
-      })
-      .catch((error) => console.error("Error fetching players:", error));
-  }, []);
+    apiJson<Player[]>("/players", { method: "GET" })
+      .then((data) => setPlayers([...data].sort((a, b) => a.username.localeCompare(b.username))))
+      .catch((error) => {
+        notifications.show({
+          color: "red",
+          title: t("Error", { defaultValue: "Error" }),
+          message: errorMessage(error, t("LogMatchPlayersLoadError", { defaultValue: "Unable to load players" })),
+        });
+      });
+  }, [t]);
+
+  const { isTeamMatch, isCooperative, winningTeam, players: formPlayers, useManualWinner, manualWinner } = form.values;
+  const { setFieldValue } = form;
 
   useEffect(() => {
-    if (!form.values.isTeamMatch) {
-      // Clear the teams array if the match is not a team match
-      if (teams.length > 0) {
-        setTeams([]);
-      }
-      // Clear the winning team if the match is not a team match
-      if (form.values.winningTeam) {
-        form.setFieldValue("winningTeam", "");
-      }
-      // Only update players if at least one player's team is not empty
-      const hasNonEmptyTeam = form.values.players.some((player) => player.team !== "");
-      if (hasNonEmptyTeam) {
-        const updatedPlayers = form.values.players.map((player) => ({
-          ...player,
-          team: ""
-        }));
-        form.setFieldValue("players", updatedPlayers);
-      }
+    if (isTeamMatch) return;
+    // Clear team data when the match is no longer a team match
+    setTeams([]);
+    if (winningTeam) {
+      setFieldValue("winningTeam", "");
     }
-  }, [form, teams]);
+    if (formPlayers.some((player) => player.team !== "")) {
+      setFieldValue("players", formPlayers.map((player) => ({ ...player, team: "" })));
+    }
+  }, [isTeamMatch, winningTeam, formPlayers, setFieldValue]);
 
-  const handleValueSelect = (username: string) => {
-    const selectedPlayer = players.find((player) => player.username === username);
+  useEffect(() => {
+    // Cooperative games have no teams, scores or manual winner
+    if (!isCooperative) return;
+    if (isTeamMatch) setFieldValue("isTeamMatch", false);
+    if (useManualWinner) setFieldValue("useManualWinner", false);
+    if (manualWinner) setFieldValue("manualWinner", "");
+  }, [isCooperative, isTeamMatch, useManualWinner, manualWinner, setFieldValue]);
+
+  useEffect(() => {
+    // Keep the manual winner consistent with the selected players
+    if (manualWinner && !formPlayers.some((player) => player._id === manualWinner)) {
+      setFieldValue("manualWinner", "");
+    }
+  }, [manualWinner, formPlayers, setFieldValue]);
+
+  const addPlayerToMatch = (player: Player) => {
+    if (form.values.players.some((p) => p._id === player._id)) {
+      return;
+    }
+    form.setFieldValue("players", [
+      ...form.values.players,
+      { _id: player._id, score: "", name: player.username, username: player.username, team: "" },
+    ]);
+  };
+
+  const createGuest = async (username: string) => {
+    setCreatingGuest(true);
+    try {
+      const guest = await apiJson<Player>("/players", { method: "POST", ...jsonBody({ username }) });
+      setPlayers((previous) => [...previous, guest].sort((a, b) => a.username.localeCompare(b.username)));
+      addPlayerToMatch(guest);
+      notifications.show({
+        color: "green",
+        title: t("LogMatchGuestCreatedTitle", { defaultValue: "Guest added" }),
+        message: t("LogMatchGuestCreatedMessage", { defaultValue: "{{name}} can now be selected in future matches too", name: guest.username }),
+      });
+    } catch (error) {
+      notifications.show({
+        color: "red",
+        title: t("Error", { defaultValue: "Error" }),
+        message: errorMessage(error, t("LogMatchGuestCreateError", { defaultValue: "Unable to add the guest player" })),
+      });
+    } finally {
+      setCreatingGuest(false);
+    }
+  };
+
+  const handleValueSelect = (value: string) => {
+    if (value.startsWith(ADD_GUEST_PREFIX)) {
+      const guestName = value.slice(ADD_GUEST_PREFIX.length).trim();
+      setSearch("");
+      if (guestName) {
+        createGuest(guestName);
+      }
+      return;
+    }
+    const selectedPlayer = players.find((player) => player.username === value);
     if (selectedPlayer) {
-      console.log("Selected player:", selectedPlayer);
-      form.setFieldValue("players", [
-        ...form.values.players,
-        { _id: selectedPlayer._id, score: "", name: selectedPlayer.username, username: selectedPlayer.username, team: "" },
-      ]);
+      if (form.values.players.some((p) => p._id === selectedPlayer._id)) {
+        handleValueRemove(selectedPlayer.username);
+      } else {
+        addPlayerToMatch(selectedPlayer);
+      }
+      setSearch("");
     }
   };
 
@@ -119,18 +200,22 @@ const LogMatch = () => {
       form.setFieldValue("game", selectedGame.name);
       form.setFieldValue("game_id", selectedGame.bgg_id);
       form.setFieldValue("isCooperative", selectedGame.is_cooperative);
+      // Reset per-game flags so settings don't leak between different games
+      form.setFieldValue("isWin", false);
+      form.setFieldValue("isTeamMatch", false);
+      form.setFieldValue("useManualWinner", false);
+      form.setFieldValue("manualWinner", "");
+      form.setFieldValue("winningTeam", "");
     }
   };
 
   const handleScoreChange = (index: number, score: string) => {
-    const updatedPlayers = [...form.values.players];
-    updatedPlayers[index].score = score;
+    const updatedPlayers = form.values.players.map((player, i) => (i === index ? { ...player, score } : player));
     form.setFieldValue("players", updatedPlayers);
   };
 
   const handleTeamChange = (index: number, team: string) => {
-    const updatedPlayers = [...form.values.players];
-    updatedPlayers[index].team = team;
+    const updatedPlayers = form.values.players.map((player, i) => (i === index ? { ...player, team } : player));
     form.setFieldValue("players", updatedPlayers);
   }
 
@@ -142,14 +227,15 @@ const LogMatch = () => {
   };
 
   const handleAddTeam = (teamName: string) => {
-    if (teamName && !teams.includes(teamName)) {
-      setTeams([...teams, teamName]);
+    const trimmed = teamName.trim();
+    if (trimmed && !teams.includes(trimmed)) {
+      setTeams([...teams, trimmed]);
     }
   };
 
   const values = form.values.players.map((player) => (
     <Pill
-      key={player.name}
+      key={player._id}
       withRemoveButton
       onRemove={() => handleValueRemove(player.name)}
       className={`!font-medium ${isDarkMode ? "!bg-blue-900 !text-blue-200" : "!bg-blue-50 !text-blue-600"}`}
@@ -158,20 +244,33 @@ const LogMatch = () => {
     </Pill>
   ));
 
-  const options = players
-    .filter((player) => player.username.toLowerCase().includes(search.trim().toLowerCase()))
-    .map((player) => (
-      <Combobox.Option
-        value={player.username}
-        key={player.username}
-        active={form.values.players.some((p) => p.name === player.username)}
-      >
+  const trimmedSearch = search.trim();
+  const filteredPlayers = players.filter((player) => player.username.toLowerCase().includes(trimmedSearch.toLowerCase()));
+  const exactMatch = players.some((player) => player.username.toLowerCase() === trimmedSearch.toLowerCase());
+
+  const options = filteredPlayers.map((player) => (
+    <Combobox.Option
+      value={player.username}
+      key={player._id}
+      active={form.values.players.some((p) => p._id === player._id)}
+    >
+      <Group gap="sm">
+        {form.values.players.some((p) => p._id === player._id) ? <CheckIcon size={12} /> : null}
+        <span>{player.username}</span>
+        {player.is_guest && <MantineText size="xs" c="dimmed">{t("LogMatchGuestLabel", { defaultValue: "guest" })}</MantineText>}
+      </Group>
+    </Combobox.Option>
+  ));
+
+  if (trimmedSearch.length > 0 && !exactMatch) {
+    options.push(
+      <Combobox.Option value={`${ADD_GUEST_PREFIX}${trimmedSearch}`} key="__add_guest__" disabled={creatingGuest}>
         <Group gap="sm">
-          {form.values.players.some((p) => p.name === player.username) ? <CheckIcon size={12} /> : null}
-          <span>{player.username}</span>
+          <span>+ {t("LogMatchAddGuest", { defaultValue: "Add guest «{{name}}»", name: trimmedSearch })}</span>
         </Group>
       </Combobox.Option>
-    ));
+    );
+  }
 
   const handleSubmit = async (values: typeof form.values) => {
     setLoading(true);
@@ -185,6 +284,7 @@ const LogMatch = () => {
       data.append("image", values.image);
     }
     data.append("duration", values.duration);
+    data.append("isCooperative", values.isCooperative.toString());
     data.append("isWin", values.isWin.toString());
     data.append("isTeamMatch", values.isTeamMatch.toString());
     data.append("winningTeam", values.winningTeam);
@@ -192,53 +292,49 @@ const LogMatch = () => {
     data.append("useManualWinner", values.useManualWinner.toString());
     data.append("manualWinner", values.manualWinner);
 
-    if (Array.isArray(values.players)) {
-      values.players.forEach((player, index) => {
-        data.append(`players[${index}][id]`, player._id);
-        data.append(`players[${index}][score]`, player.score);
-        data.append(`players[${index}][name]`, player.name);
-        data.append(`players[${index}][team]`, player.team);
-      });
-    }
-    //console.log("Data:", values);
+    values.players.forEach((player, index) => {
+      data.append(`players[${index}][id]`, player._id);
+      data.append(`players[${index}][score]`, player.score || "0");
+      data.append(`players[${index}][name]`, player.name);
+      data.append(`players[${index}][team]`, player.team);
+    });
+
     try {
-
-      const requestOptions: RequestInit = {
-        method: "POST",
-      };
-
-      // Check the JWT_STORAGE value and set credentials or headers accordingly
-      if (JWT_STORAGE === "cookie") {
-        requestOptions.credentials = "include";
-      } else if (JWT_STORAGE === "localstorage") {
-        requestOptions.headers = {
-          Authorization: `Bearer ${localStorage.getItem("jwt_token")}`,
-        };
+      const response = await apiFetch("/logmatch", { method: "POST", body: data });
+      let payload: LogMatchResponse | null = null;
+      try {
+        payload = (await response.json()) as LogMatchResponse;
+      } catch {
+        payload = null;
       }
 
-      requestOptions.body = data;
-
-      const response = await fetch(`${API_URL}/logmatch`, requestOptions);
-
       if (response.ok) {
-        const data = await response.json();
-        console.log("Success:", data);
         notifications.show({
           color: "green",
-          title: "Success",
-          message: "Match logged successfully!",
+          title: t("Success", { defaultValue: "Success" }),
+          message: t("LogMatchSuccess", { defaultValue: "Match logged successfully!" }),
+        });
+        payload?.warnings?.forEach((warning) => {
+          notifications.show({
+            color: "yellow",
+            title: t("Warning", { defaultValue: "Warning" }),
+            message: warning,
+          });
         });
         navigate("/matchHistory");
       } else {
-        console.error("Error:", response.statusText);
         notifications.show({
           color: "red",
-          title: "Error",
-          message: `Failed to log match: ${response.statusText}`,
+          title: t("Error", { defaultValue: "Error" }),
+          message: extractErrorMessage(payload, t("LogMatchFailed", { defaultValue: "Failed to log match" })),
         });
       }
     } catch (error) {
-      console.error("Fetch Error:", error);
+      notifications.show({
+        color: "red",
+        title: t("Error", { defaultValue: "Error" }),
+        message: errorMessage(error, t("LogMatchFailed", { defaultValue: "Failed to log match" })),
+      });
     } finally {
       setLoading(false);
     }
@@ -278,11 +374,9 @@ const LogMatch = () => {
                   if (value) {
                     handleGameSelect(value);
                   }
-                  if (value !== null) {
-                    form.setFieldValue("game", value);
-                  }
                 }}
                 value={form.values.game}
+                error={form.errors.game_id}
                 required
                 searchable
                 className="mb-2"
@@ -326,6 +420,7 @@ const LogMatch = () => {
                   <PillsInput
                     className={`!rounded-xl ${isDarkMode ? "!text-white" : "!text-black"}`}
                     onClick={() => combobox.openDropdown()}
+                    error={form.errors.players}
                     styles={{
                       input: {
                         border: "1px solid",
@@ -421,6 +516,7 @@ const LogMatch = () => {
                             label={`${player.name}`}
                             placeholder={t("LogMatchTeamSelectPlaceholder", { defaultValue: "Select team" })}
                             data={teams.map((team) => ({ value: team, label: team }))}
+                            value={player.team || null}
                             onChange={(value) => { handleTeamChange(index, value || "") }}
                             required
                             styles={{
@@ -444,7 +540,9 @@ const LogMatch = () => {
                       label={t("LogMatchWinningTeam", { defaultValue: "Winning Team" })}
                       placeholder={t("LogMatchWinningTeamPlaceholder", { defaultValue: "Select winning team" })}
                       data={teams.map((team) => ({ value: team, label: team }))}
+                      value={form.values.winningTeam || null}
                       onChange={(value) => form.setFieldValue("winningTeam", value || "")}
+                      error={form.errors.winningTeam}
                       required
                       className="!mt-4"
                       styles={{
@@ -470,7 +568,12 @@ const LogMatch = () => {
                   <Checkbox
                     label={t("LogMatchUseManualWinner", { defaultValue: "Use manual winner selection instead of highest score" })}
                     checked={form.values.useManualWinner || false}
-                    onChange={(event) => form.setFieldValue("useManualWinner", event.currentTarget.checked)}
+                    onChange={(event) => {
+                      form.setFieldValue("useManualWinner", event.currentTarget.checked);
+                      if (!event.currentTarget.checked) {
+                        form.setFieldValue("manualWinner", "");
+                      }
+                    }}
                     className="!mb-4"
                     styles={{
                       input: { cursor: "pointer" },
@@ -506,6 +609,7 @@ const LogMatch = () => {
                               label={t("LogMatchWinner", { defaultValue: "Winner" })}
                               checked={form.values.manualWinner === player._id}
                               onChange={() => form.setFieldValue("manualWinner", player._id)}
+                              error={index === 0 ? form.errors.manualWinner : undefined}
                               styles={{
                                 input: { cursor: "pointer" },
                                 label: { fontWeight: 500, color: isDarkMode ? "white" : "black" },
