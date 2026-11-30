@@ -6,6 +6,7 @@ export interface Player {
   name: string;
   username: string;
   team: string;
+  is_guest?: boolean;
 }
 
 export interface Game {
@@ -38,6 +39,7 @@ export interface filterOption {
 }
 
 export interface MatchCardInterface {
+  _id?: string;
   game_name: string;
   date: string;
   game_duration: string;
@@ -75,6 +77,7 @@ export interface StaticResponse {
 
 export interface AchievementsResponse {
   achievement_id: string;
+  name?: string;
   unlocked_at: Date;
   level?: string;
   image: {

@@ -1,25 +1,28 @@
-import { API_URL, JWT_STORAGE } from "../model/Constants";
+import { StaticResponse } from "../model/Interfaces";
+import { ApiError, apiFetch, extractErrorMessage } from "./client";
 
-export const fetchStatistics = async (endpoint: string, params: Record<string, string> = {}) => {
+const isStatisticPayload = (payload: unknown): payload is StaticResponse =>
+  !!payload && typeof payload === "object" && "type" in payload && "value" in payload;
+
+export const fetchStatistics = async (endpoint: string, params: Record<string, string> = {}): Promise<StaticResponse> => {
   const queryString = new URLSearchParams(params).toString();
+  const response = await apiFetch(`/${endpoint}${queryString ? `?${queryString}` : ""}`, { method: "GET" });
 
-  const requestOptions: RequestInit = {
-    method: "GET",
-  };
-
-  // Check the JWT_STORAGE value and set credentials or headers accordingly
-  if (JWT_STORAGE === "cookie") {
-    requestOptions.credentials = "include";
-  } else if (JWT_STORAGE === "localstorage") {
-    requestOptions.headers = {
-      Authorization: `Bearer ${localStorage.getItem("jwt_token")}`,
-    };
+  let payload: unknown = null;
+  try {
+    payload = await response.json();
+  } catch {
+    payload = null;
   }
 
-  const response = await fetch(`${API_URL}/${endpoint}?${queryString}`, requestOptions);
+  // Some statistics answer with a non-2xx status but still return a renderable "empty" payload.
+  if (isStatisticPayload(payload)) {
+    return payload;
+  }
+
   if (!response.ok) {
-    // concatenate the error message from the server
-    throw new Error(`Failed to fetch data from ${endpoint}: ${await response.text()}`);
+    throw new ApiError(extractErrorMessage(payload, `Failed to fetch ${endpoint}`), response.status, payload);
   }
-  return response.json();
+
+  throw new ApiError(`Unexpected response from ${endpoint}`, response.status, payload);
 };

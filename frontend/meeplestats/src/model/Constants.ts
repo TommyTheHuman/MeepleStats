@@ -1,6 +1,9 @@
 export const Constants = {
   username: "username",
   loggedIn: "loggedIn",
+  jwtToken: "jwt_token",
+  colorScheme: "colorScheme",
+  language: "language",
 };
 
 export const FilterTypes = {
@@ -10,9 +13,10 @@ export const FilterTypes = {
   month: "month" as const,
 };
 
-export const API_URL = import.meta.env.VITE_API_URL;
+export const API_URL = (import.meta.env.VITE_API_URL || "").replace(/\/+$/, "");
 
-export const JWT_STORAGE = import.meta.env.VITE_JWT_STORAGE;
+export const JWT_STORAGE: "cookie" | "localstorage" =
+  (import.meta.env.VITE_JWT_STORAGE || "cookie").toLowerCase() === "localstorage" ? "localstorage" : "cookie";
 
 export const ENABLE_RAG = ["true", "1", "yes"].includes((import.meta.env.VITE_ENABLE_RAG || "").toLowerCase());
 
