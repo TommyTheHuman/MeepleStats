@@ -1,3 +1,4 @@
+import io
 import os
 import uuid
 
@@ -68,7 +69,7 @@ def create_achievements():
     {
       "_id": "collector",
       "name": "Collector",
-      "description": "Ha giocato almeno 20 giochi diversi.",
+      "description": "Played at least 20 different games.",
       "image": "uploads/collector.png",
       "criteria": { 
          "type": "unique_games_played",
@@ -105,7 +106,7 @@ def create_achievements():
       "description": "Won 10 games in different games.",
       "image": "uploads/jack_of_all_trades.png",
       "criteria": { 
-         "type": "wins_in_different_games", 
+         "type": "jack_of_all_trades", 
          "threshold": 10 
       }
     },
@@ -128,7 +129,13 @@ def create_achievements():
     }
   ]
 
+  summary = {'created': 0, 'skipped': 0}
   for achievement in achievements:
+    if achievements_collection.find_one({"_id": achievement["_id"]}):
+        # Already present: skip before copying badge files again
+        summary['skipped'] += 1
+        continue
+
     # Process the "image" key if present (a single file)
     if 'image' in achievement:
         achievement['image'] = process_file(achievement['image'], STORAGE_TYPE)
@@ -140,10 +147,9 @@ def create_achievements():
             processed_badges[key] = process_file(file_path, STORAGE_TYPE)
         achievement['badges'] = processed_badges
     
-    if achievements_collection.find_one({"_id": achievement["_id"]}):
-        print(f"Achievement with _id {achievement['_id']} already exists. Skipping insertion.")
-        continue
     achievements_collection.insert_one(achievement)
+    summary['created'] += 1
+  return summary
 
 def process_file(file_path, storage_type):
   filename = os.path.basename(file_path)
@@ -152,17 +158,16 @@ def process_file(file_path, storage_type):
   # Build an absolute path from the project root.
   abs_path = os.path.join(current_app.root_path, file_path)
   
-  # Create a FileStorage instance from the file
-  fs = FileStorage(stream=open(abs_path, 'rb'),
-                    filename=filename,
-                    content_type='image/png')
+  with open(abs_path, 'rb') as source:
+      fs = FileStorage(stream=io.BytesIO(source.read()),
+                       filename=filename,
+                       content_type='image/png')
   
+  final_path = None
   if storage_type == 'local':
       final_path = os.path.join(current_app.config['UPLOAD_FOLDER'], unique_filename)
       with open(final_path, 'wb') as out_file:
-          # Write the file data from the FileStorage stream
           out_file.write(fs.stream.read())
-      # Reset pointer if needed later
       fs.stream.seek(0)
   elif storage_type == 's3':
       final_path = S3Client.put(

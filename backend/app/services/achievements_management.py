@@ -10,14 +10,12 @@ def check_update_achievements(player_ids, match_doc):
 
   players = list(players_collection.find({"_id": {"$in": player_ids}}))
 
-  #print(player_ids)
-  #print(players)
-
   achievements = list(achievements_collection.find())
-
 
   # For each player in the match check if they have achieved any achievements
   for player in players:
+    player.setdefault("achievements", [])
+    changed = False
     for achievement in achievements:
       if "levels" in achievement["criteria"]:
         # The achievement has levels, check the unlocked level
@@ -50,7 +48,9 @@ def check_update_achievements(player_ids, match_doc):
         if not found:
           # The player has not achieved the achievement before
           player["achievements"].append(achievement_met)
-      players_collection.update_one({'_id': player['_id']}, {'$set': player})
+        changed = True
+    if changed:
+      players_collection.update_one({'_id': player['_id']}, {'$set': {'achievements': player['achievements']}})
 
 
 def is_level_upgrade(current_level, new_level):
@@ -76,7 +76,7 @@ def check_achievement(player, match, achievement):
     # Get all the trasholds
     thresholds = achievement["criteria"]["levels"]
     for level, threshold in thresholds.items():
-      if player.get("total_matches") >= threshold:
+      if player.get("total_matches", 0) >= threshold:
         new_level = level
       else:
         break
@@ -95,7 +95,7 @@ def check_achievement(player, match, achievement):
       return is_level_upgrade(unlocked_level, new_level), ach_to_append
 
   elif achievement["criteria"]["type"] == "win_streak":
-    if player.get("winstreak") >= achievement["criteria"]["threshold"]:
+    if player.get("winstreak", 0) >= achievement["criteria"]["threshold"]:
       ach_to_append = {
         "achievement_id": achievement["_id"],
         "unlocked_at": datetime.now(),
@@ -120,7 +120,7 @@ def check_achievement(player, match, achievement):
     # Get all the trasholds
     thresholds = achievement["criteria"]["levels"]
     for level, threshold in thresholds.items():
-      if player.get("wins") - player.get("num_competitive_win", 0) >= threshold:
+      if player.get("wins", 0) - player.get("num_competitive_win", 0) >= threshold:
         new_level = level
       else:
         break
@@ -154,9 +154,11 @@ def check_achievement(player, match, achievement):
       return False, None
     
   elif achievement["criteria"]["type"] == "exact_score":
-    # Get the last match of the player and check if the score is 100
-    last_match = player.get("matches", [])[-1]
-    if last_match["score"] == achievement["criteria"]["threshold"]:
+    # Only score-based competitive matches count
+    if match.get("is_cooperative") or match.get("is_team_match") or match.get("use_manual_winner"):
+      return False, None
+    me = next((p for p in match.get("players", []) if p.get("id") == str(player["_id"])), None)
+    if me is not None and me.get("score") == achievement["criteria"]["threshold"]:
       ach_to_append = {
         "achievement_id": achievement["_id"],
         "unlocked_at": datetime.now(),
@@ -167,12 +169,12 @@ def check_achievement(player, match, achievement):
     else:
       return False, None
   
-  elif achievement["criteria"]["type"] == "jack_of_all_trades":
+  elif achievement["criteria"]["type"] in ("jack_of_all_trades", "wins_in_different_games"):
     # Get the matches of the player 
     matches = player.get("matches", [])
 
     # Count the number of unique games the player has won
-    unique_games = len(set(match["game_id"] for match in matches if match["is_winner"]))
+    unique_games = len(set(match["game_id"] for match in matches if match.get("is_winner")))
     if unique_games >= achievement["criteria"]["threshold"]:
       ach_to_append = {
         "achievement_id": achievement["_id"],
@@ -185,11 +187,14 @@ def check_achievement(player, match, achievement):
       return False, None
     
   elif achievement["criteria"]["type"] == "win_by_one_point":
-    # Get the players from the match
+    # Only meaningful for score-based competitive matches with at least two players
+    if match.get("is_cooperative") or match.get("is_team_match") or match.get("use_manual_winner"):
+      return False, None
     players = match.get("players", [])
+    if len(players) < 2:
+      return False, None
 
-    # Get the top 2 scores and check if the difference is 1
-    top_scores = sorted(((player["score"], player["id"]) for player in players), reverse=True)[:2]
+    top_scores = sorted(((p.get("score") or 0, p.get("id")) for p in players), reverse=True)[:2]
     # Only assign the achievement to the player with the highest score
     if (top_scores[0][0] - top_scores[1][0] == 1) and (top_scores[0][1] == str(player["_id"])):
       ach_to_append = {
@@ -203,11 +208,13 @@ def check_achievement(player, match, achievement):
       return False, None
   
   elif achievement["criteria"]["type"] == "all_wins_in_night":
-    # Get all the matches of the playes from the same night as today where the player is the winner
+    # All matches won on the same day as the logged match (not necessarily today)
+    match_date = match.get("date")
+    if not match_date:
+      return False, None
     matches = list(player.get("matches", []))
-    today = datetime.now().date()
-    same_night_matches = [match for match in matches if datetime.strptime(match["date"], "%Y-%m-%d").date() == today and match["is_winner"]]
-    if len(same_night_matches) >= achievement["criteria"]["threshold"]:
+    same_night_matches = [m for m in matches if m.get("date") == match_date]
+    if len(same_night_matches) >= achievement["criteria"]["threshold"] and all(m.get("is_winner") for m in same_night_matches):
       ach_to_append = {
         "achievement_id": achievement["_id"],
         "unlocked_at": datetime.now(),
